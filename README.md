@@ -2,28 +2,45 @@
 
 Cockpit GPU Metrics adds a **GPU Metrics** page under **System**. It shows live utilization, VRAM and clock information where available, PCP history, and processes with GPU devices open. History is collected while the browser is closed.
 
-This preview targets Ubuntu 26.04 on amd64 with PCP. The standalone app was developed with Cockpit 360. You can install the standalone app with other Cockpit versions and report compatibility issues on GitHub. The collector discovers PCI GPUs using the Intel `i915` and AMD `amdgpu` kernel drivers. NVIDIA, Intel Xe, and the legacy `radeon` driver are outside this release's support.
+The app runs on Linux with systemd, Cockpit, PCP, and Python 3.9 or newer.
+The collector supports Intel `i915`, AMD `amdgpu`, and NVIDIA cards that
+work with the host driver's `nvidia-smi`. Packages are architecture-independent.
+Intel engine counters have syscall support on x86-64, ARM64, and RISC-V 64.
+Availability also depends on the hardware and kernel driver.
 
 ## Build and install
 
-On an amd64 Ubuntu system with `dpkg-deb`:
+For Debian and Ubuntu, build with `dpkg-deb` and install the resulting package:
 
 ```sh
 ./packaging/build-deb
-sudo apt install ./dist/cockpit-gpu_0.1.0~preview8-1_amd64.deb
+sudo apt install ./dist/cockpit-gpu_0.1.0~preview9-1_all.deb
 ```
+
+For Fedora and compatible RPM-based distributions, build with `rpmbuild` and
+enable the services after installing:
+
+```sh
+./packaging/build-rpm
+sudo dnf install ./dist/cockpit-gpu-0.1.0~preview9-1.noarch.rpm
+sudo systemctl enable --now cockpit-gpu.service cockpit-gpu-archive.service
+```
+
+Cockpit must be running on the Linux GPU host. A Mac can access it through a
+browser or run it in an ARM64 Linux VM. GPU readings inside a VM require a GPU
+available to that guest.
 
 Sign out of Cockpit and sign in again, then select **System → GPU Metrics**. The app records every 10 seconds, starting at installation. Use the history selector to choose a range between 5 minutes and 24 hours. Click a chart or use the history slider to inspect an individual reading.
 
 ## Collection and permissions
 
-The collector reads i915 engine counters through the kernel PMU. Radeon boards use the driver’s sysfs counters where available. The optional `radeontop` package supplies a fallback on older Radeon boards with an unambiguous PCI bus. Suspended Radeon devices are skipped and display as unavailable. Restart `cockpit-gpu.service` after changing the GPU inventory.
+The collector reads i915 engine counters through the kernel PMU. Radeon boards use the driver’s sysfs counters where available. The optional `radeontop` package supplies a fallback on older Radeon boards with an unambiguous PCI bus. Suspended Radeon devices are skipped and display as unavailable. NVIDIA readings use `nvidia-smi` from the installed driver, including utilization, VRAM, and graphics clock where the driver exposes them. NVIDIA compute clients are matched by GPU UUID and PID. Graphics clients are detected when they have DRM nodes open. Restart `cockpit-gpu.service` after changing the GPU inventory.
 
 Device metrics are published in PCP as `mmv.cockpit_gpu.*`, with the PCI address as the instance. The package adds a dedicated PCP archive under `/var/log/pcp/pmlogger/cockpit-gpu`. PCP applies the host’s normal archive rotation and retention policy. The existing CPU and system history keeps its own logger.
 
 The native GPU table uses compact names derived from PCI utilities. Identical names are shown with their PCI addresses, and an address is used when a model name is unavailable. Each GPU detail shows the full device name reported by PCI utilities, with the PCI address and driver below. The native Metrics page plots the highest utilization reported by any GPU at each sample.
 
-The process list uses DRM file descriptors and `fdinfo`. It uses systemd's PID lookup to link system services and the signed-in user's services to Cockpit's service details. An open device indicates a client. Per-process activity appears when the driver exposes engine time and an increase can be measured across samples. Ubuntu users in the `adm` group can see host-wide process names, users, and PIDs. The metrics, chart history, and device names are readable independently of the process list. Process information is kept in a current snapshot under `/run`.
+The process list uses DRM file descriptors and `fdinfo`. It uses systemd's PID lookup to link system services and the signed-in user's services to Cockpit's service details. An open device indicates a client. Per-process activity appears when the driver exposes engine time and an increase can be measured across samples. Members of the host's `adm` group can see host-wide process names, users, and PIDs. On a system without that group, the process snapshot is restricted to root and members of the root group. The metrics, chart history, and device names are readable independently of the process list. Process information is kept in a current snapshot under `/run`.
 
 ## Verify and remove
 
@@ -31,10 +48,9 @@ The process list uses DRM file descriptors and `fdinfo`. It uses systemd's PID l
 systemctl status cockpit-gpu.service cockpit-gpu-archive.service
 pminfo -f mmv.cockpit_gpu.device_count mmv.cockpit_gpu.busy
 cockpit-bridge --packages
-sudo apt remove cockpit-gpu
 ```
 
-Removal stops the collector and archive writer. PCP archives remain on disk.
+Remove the app with `sudo apt remove cockpit-gpu` or `sudo dnf remove cockpit-gpu`. Removal stops the collector and archive writer. PCP archives remain on disk.
 
 ## Migrating from the Lenovo Graphics prototype
 
@@ -44,7 +60,7 @@ The current package uses **System → GPU Metrics** and records history in the d
 
 ## Feedback
 
-Share bugs and feature requests in [GitHub Issues](https://github.com/utsavtulsyan/cockpit-gpu/issues). For bugs, include the output of `cockpit-bridge --version`, whether the issue affects **GPU Metrics** or the optional **Metrics** overlay, the GPU driver, and steps to reproduce.
+Share bugs and feature requests in [GitHub Issues](https://github.com/utsavtulsyan/cockpit-gpu/issues). For bugs, include the distribution and release, `uname -m`, the output of `cockpit-bridge --version`, whether the issue affects **GPU Metrics** or the optional **Metrics** overlay, the GPU driver, and steps to reproduce.
 
 ## Development and releases
 
@@ -76,13 +92,13 @@ control those columns. Each GPU name in the live table links to that device’s 
 processes by PCI address. CPU, memory, disk and network continue to use the standard sources,
 and GPU data comes from the packaged collector's separate PCP archive.
 
-Build and package the optional integration on Ubuntu with Node.js, npm, Git,
+Build the experimental companion Debian package with Node.js, npm, Git,
 curl, GNU gettext, and `dpkg-deb` installed:
 
 ```sh
 ./integration/build-overlay
 ./integration/package-overlay
-sudo apt install ./dist/cockpit-gpu-metrics360_0.1.0~preview8-1_all.deb
+sudo apt install ./dist/cockpit-gpu-metrics360_0.1.0~preview9-1_all.deb
 ```
 
 Installing either package leaves the overlay disabled by default. Enable it

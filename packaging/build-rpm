@@ -1,0 +1,29 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+set -eu
+umask 022
+cd "$(dirname "$0")/.."
+output=${1:-dist}
+mkdir -p "$output"
+output=$(cd "$output" && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+trap 'exit 1' HUP INT TERM
+
+version=$(sed -n 's/^Version: //p' packaging/control)
+release=${version##*-}
+version=${version%-*}
+mkdir -p "$work/SOURCES"
+tar -czf "$work/SOURCES/cockpit-gpu.tar.gz" LICENSE README.md cockpit collector/collect.py \
+    packaging/archive packaging/cockpit-gpu.service packaging/cockpit-gpu-archive.service \
+    packaging/io.github.utsavtulsyan.cockpit_gpu.metainfo.xml packaging/logger.conf \
+    packaging/logger.control packaging/stage
+
+rpmbuild -bb \
+    --define "_topdir $work" \
+    --define "_rpmdir $output" \
+    --define '_rpmfilename %%{NAME}-%%{VERSION}-%%{RELEASE}.%%{ARCH}.rpm' \
+    --define '_rpmformat 4' \
+    --define "app_version $version" \
+    --define "app_release $release" \
+    packaging/cockpit-gpu.spec

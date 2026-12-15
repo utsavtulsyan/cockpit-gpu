@@ -34,7 +34,7 @@ jobs:
       - name: Install build and test dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y gettext cockpit-bridge pcp python3-pcp pciutils
+          sudo apt-get install -y gettext cockpit-bridge pcp python3-pcp pciutils rpm
 
       - name: Build packages and run source tests
         id: packages
@@ -49,15 +49,18 @@ jobs:
           node tests/history.cjs
           /usr/bin/python3 tests/smoke.py
           ./packaging/build-deb
+          ./packaging/build-rpm
           ./integration/build-overlay
           ./integration/package-overlay
           # GitHub normalizes tildes in uploaded asset names.
           (
             cd dist
-            for package in *.deb; do
-              mv -- "$package" "${package//~/.}"
+            for package in *.deb *.rpm; do
+              if [[ "$package" == *~* ]]; then
+                mv -- "$package" "${package//~/.}"
+              fi
             done
-            sha256sum -- *.deb cockpit-gpu-metrics360-source.tar.gz > SHA256SUMS
+            sha256sum -- *.deb *.rpm cockpit-gpu-metrics360-source.tar.gz > SHA256SUMS
           )
 
       - name: Verify install, upgrade, restart, removal, and archive retention
@@ -70,6 +73,7 @@ jobs:
           name: preview-packages
           path: |
             dist/*.deb
+            dist/*.rpm
             dist/cockpit-gpu-metrics360-source.tar.gz
             dist/SHA256SUMS
           if-no-files-found: error
@@ -93,5 +97,5 @@ jobs:
           sha256sum --check SHA256SUMS
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --prerelease --title "Cockpit GPU Metrics ${TAG#v}" \
-            --notes 'The standalone package targets Ubuntu 26.04 on amd64. The experimental Cockpit Metrics companion package requires Cockpit 360 or later and stays disabled until enabled with `sudo cockpit-gpu-metrics360 enable`. The overlay source and SHA-256 checksums are included.' \
-            ./*.deb ./cockpit-gpu-metrics360-source.tar.gz ./SHA256SUMS
+            --notes 'The standalone app ships as an architecture-independent Debian package and a Fedora-style RPM. Intel i915, AMD amdgpu, and NVIDIA with nvidia-smi are supported where the driver exposes metrics. The experimental Cockpit Metrics companion package requires Cockpit 360 or later and stays disabled until enabled with `sudo cockpit-gpu-metrics360 enable`. The overlay source and SHA-256 checksums are included.' \
+            ./*.deb ./*.rpm ./cockpit-gpu-metrics360-source.tar.gz ./SHA256SUMS

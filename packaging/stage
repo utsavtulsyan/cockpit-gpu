@@ -1,0 +1,19 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+set -eu
+umask 022
+cd "$(dirname "$0")/.."
+stage=$1
+install -d "$stage/usr/share/cockpit/cockpit_gpu" "$stage/usr/libexec/cockpit-gpu" \
+    "$stage/usr/lib/systemd/system" "$stage/etc/pcp/pmlogger" "$stage/usr/share/metainfo" \
+    "$stage/usr/share/doc/cockpit-gpu" "$stage/usr/share/cockpit-gpu"
+install -m 0644 cockpit/manifest.json cockpit/index.html cockpit/graphics.js cockpit/graphics.css \
+    "$stage/usr/share/cockpit/cockpit_gpu/"
+install -m 0644 collector/collect.py "$stage/usr/libexec/cockpit-gpu/"
+install -m 0755 packaging/archive "$stage/usr/libexec/cockpit-gpu/archive"
+install -m 0644 packaging/cockpit-gpu.service packaging/cockpit-gpu-archive.service "$stage/usr/lib/systemd/system/"
+install -m 0644 packaging/logger.conf "$stage/etc/pcp/pmlogger/config.cockpit-gpu"
+install -m 0644 packaging/logger.control "$stage/usr/share/cockpit-gpu/logger.control"
+install -m 0644 packaging/io.github.utsavtulsyan.cockpit_gpu.metainfo.xml "$stage/usr/share/metainfo/"
+install -m 0644 LICENSE "$stage/usr/share/doc/cockpit-gpu/copyright"
+install -m 0644 README.md "$stage/usr/share/doc/cockpit-gpu/"

@@ -133,7 +133,7 @@ function ensureDevice(address) {
     device.driver.textContent = [name ? address : "", info?.driver].filter(Boolean).join(" · ");
     device.canvas.setAttribute("aria-label", "GPU utilization history for " + device.label.textContent);
     const indices = info?.driver === "i915" ? [0, 1, 2, 3] :
-        info?.driver === "amdgpu" ? [4, 5, 7] : [0, 1, 2, 3, 4, 5, 7];
+        ["amdgpu", "nvidia"].includes(info?.driver) ? [4, 5, 7] : [0, 1, 2, 3, 4, 5, 7];
     device.indices = indices;
     device.readings.forEach(({group}, index) => { group.hidden = !indices.includes(index); });
     return device;
@@ -358,7 +358,7 @@ async function refreshInventory() {
             liveMessage = "GPU " + selectedGpu + " is not currently detected.";
             statusText();
         } else if (!Object.keys(inventory).length && !devices.size) {
-            liveMessage = "No supported Intel i915 or AMD amdgpu devices detected.";
+            liveMessage = "No supported Intel, AMD, or NVIDIA GPUs detected.";
             statusText();
         }
     } catch {
@@ -393,7 +393,7 @@ function updateVisibility() {
                 const readings = batch.at(-1).values;
                 liveMetrics(readings);
                 liveMessage = Object.keys(readings).some(matchesGpu) ? "" : selectedGpu === null
-                    ? "No supported Intel i915 or AMD amdgpu devices detected."
+                    ? "No supported Intel, AMD, or NVIDIA GPUs detected."
                     : "Live metrics are unavailable for GPU " + selectedGpu + ".";
                 statusText();
             }, () => {
