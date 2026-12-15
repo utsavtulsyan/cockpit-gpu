@@ -6,6 +6,10 @@ on:
 permissions:
   contents: read
 
+defaults:
+  run:
+    shell: bash
+
 concurrency:
   group: preview-release
   cancel-in-progress: false
@@ -30,7 +34,7 @@ jobs:
       - name: Install build and test dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y gettext cockpit-bridge python3-pcp pciutils
+          sudo apt-get install -y gettext cockpit-bridge pcp python3-pcp pciutils
 
       - name: Build packages and run source tests
         id: packages
