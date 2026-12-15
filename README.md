@@ -10,7 +10,7 @@ On an amd64 Ubuntu system with `dpkg-deb`:
 
 ```sh
 ./packaging/build-deb
-sudo apt install ./dist/cockpit-gpu_0.1.0~preview7-1_amd64.deb
+sudo apt install ./dist/cockpit-gpu_0.1.0~preview8-1_amd64.deb
 ```
 
 Sign out of Cockpit and sign in again, then select **System → GPU Metrics**. The app records every 10 seconds, starting at installation. Use the history selector to choose a range between 5 minutes and 24 hours. Click a chart or use the history slider to inspect an individual reading.
@@ -61,9 +61,9 @@ to read the dedicated GPU PCP archive directly.
 
 The standalone app is MIT licensed. The AppStream metadata is CC0-1.0.
 
-## Optional integration with Cockpit Metrics and history
+## Experimental integration with Cockpit Metrics and history
 
-The optional overlay is built from Cockpit **360** and replaces the `metrics` web
+The experimental overlay is built from Cockpit **360**. When enabled, it replaces the `metrics` web
 package through the [Cockpit package override mechanism](https://docs.cockpit-project.org/cockpit-guide/360/guide/packages.html#replacing-an-existing-package).
 It adds a compact native GPU card, grouped service links, and a single busiest-GPU history column on
 `/metrics`. The standard date picker, graph visibility menu, and timeline also
@@ -77,18 +77,27 @@ curl, GNU gettext, and `dpkg-deb` installed:
 ```sh
 ./integration/build-overlay
 ./integration/package-overlay
-sudo apt install ./dist/cockpit-gpu-metrics360_0.1.0~preview7-1_all.deb
+sudo apt install ./dist/cockpit-gpu-metrics360_0.1.0~preview8-1_all.deb
 ```
 
-The companion package installs with any version of `cockpit-system` and
-`cockpit-bridge`. Cockpit activates the overlay on version 360 or later.
-On older versions, the stock Metrics page remains active. On newer versions,
-the overlay still uses the Cockpit 360 Metrics frontend. If it misbehaves,
-remove `cockpit-gpu-metrics360` to restore the stock page and report the issue
-in [GitHub Issues](https://github.com/utsavtulsyan/cockpit-gpu/issues).
-If you previously installed the experimental overlay manually, move
+Installing either package leaves the overlay disabled by default. Enable it
+explicitly after installing the companion package:
+
+```sh
+sudo cockpit-gpu-metrics360 enable
+```
+
+Use `cockpit-gpu-metrics360 status` to check the opt-in setting. To restore the
+stock Metrics page, run `sudo cockpit-gpu-metrics360 disable`. Sign out of
+Cockpit and sign in again after toggling. The setting persists across package
+upgrades and is cleared when the companion package is removed.
+
+Cockpit 360 or later is required to activate the overlay. On newer versions,
+the overlay still uses the Cockpit 360 Metrics frontend. Please report
+compatibility issues in [GitHub Issues](https://github.com/utsavtulsyan/cockpit-gpu/issues).
+If you previously installed the overlay manually, move
 `~/.local/share/cockpit/cockpit_gpu_metrics360` outside Cockpit's search path
-before using the companion package. Sign out and back in after changing it.
+so that copy cannot take precedence over the packaged overlay.
 
 Publish the generated `cockpit-gpu-metrics360-source.tar.gz` alongside any
 compiled overlay package. It contains the verified upstream source archive,

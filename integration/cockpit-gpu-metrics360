@@ -1,0 +1,34 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+set -eu
+umask 022
+
+marker=/etc/cockpit/cockpit-gpu-metrics360.enabled
+if [ "$#" -ne 1 ]; then
+    printf '%s\n' 'Usage: cockpit-gpu-metrics360 {enable|disable|status}' >&2
+    exit 2
+fi
+
+case "$1" in
+    enable)
+        mkdir -p "$(dirname "$marker")"
+        install -m 0644 /dev/null "$marker"
+        ;;
+    disable)
+        rm -f "$marker"
+        ;;
+    status)
+        if [ -f "$marker" ]; then
+            printf '%s\n' 'Experimental Metrics overlay opt-in is enabled.'
+        else
+            printf '%s\n' 'Experimental Metrics overlay opt-in is disabled.'
+        fi
+        exit
+        ;;
+    *)
+        printf '%s\n' 'Usage: cockpit-gpu-metrics360 {enable|disable|status}' >&2
+        exit 2
+        ;;
+esac
+
+printf '%s\n' 'Sign out of Cockpit and sign in again to apply the setting.'

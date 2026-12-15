@@ -40,7 +40,15 @@ node --input-type=module <<'JS'
 import fs from 'node:fs';
 const manifestPath = 'dist/metrics/manifest.json';
 const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-Object.assign(manifest, {name: 'metrics', priority: 10, requires: {cockpit: '360'}});
+Object.assign(manifest, {
+    name: 'metrics',
+    priority: 10,
+    requires: {cockpit: '360'},
+    conditions: [
+        ...(manifest.conditions ?? []),
+        {'path-exists': '/etc/cockpit/cockpit-gpu-metrics360.enabled'},
+    ],
+});
 fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 4) + '\n');
 JS
 # Stage build inputs and license notices alongside the generated web package.
@@ -58,6 +66,7 @@ mkdir -p "$work/release-source/integration" "$work/release-source/packaging"
 cp "$archive" "$work/release-source/cockpit-360.tar.gz"
 cp "$repo/integration/build-overlay" "$repo/integration/package-overlay" \
     "$repo/integration/cockpit-360.patch" "$repo/integration/cockpit-360.package-lock.json" \
+    "$repo/integration/cockpit-gpu-metrics360" "$repo/integration/overlay-postrm" \
     "$repo/integration/LGPL-2.1.txt" "$work/release-source/integration/"
 cp "$repo/packaging/control" "$work/release-source/packaging/"
 tar -czf "$output/cockpit-gpu-metrics360-source.tar.gz" -C "$work/release-source" .

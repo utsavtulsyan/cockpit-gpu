@@ -1,3 +1,9 @@
+cockpit-gpu (0.1.0~preview8-1) unstable; urgency=medium
+
+  * Require an explicit administrator opt-in for the experimental Metrics overlay.
+
+ -- cockpit-gpu contributors <cockpit-gpu@users.noreply.github.com>  Tue, 15 Dec 2026 16:15:00 +0000
+
 cockpit-gpu (0.1.0~preview7-1) unstable; urgency=medium
 
   * Allow users to install the standalone app and optional overlay across Cockpit versions.

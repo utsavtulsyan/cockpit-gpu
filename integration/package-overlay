@@ -21,7 +21,9 @@ trap 'rm -rf "$work"' EXIT
 trap 'exit 1' HUP INT TERM
 chmod 0755 "$work"
 install -d "$work/DEBIAN" "$work/usr/share/cockpit/cockpit_gpu_metrics360" \
-    "$work/usr/share/doc/cockpit-gpu-metrics360"
+    "$work/usr/share/doc/cockpit-gpu-metrics360" "$work/usr/sbin"
+install -m 0755 "$repo/integration/cockpit-gpu-metrics360" "$work/usr/sbin/"
+install -m 0755 "$repo/integration/overlay-postrm" "$work/DEBIAN/postrm"
 cat >"$work/DEBIAN/control" <<CONTROL
 Package: cockpit-gpu-metrics360
 Version: $version
@@ -31,9 +33,9 @@ Priority: optional
 Maintainer: $maintainer
 Homepage: $homepage
 Depends: cockpit-gpu (>= $version), cockpit-system, cockpit-bridge
-Description: Optional GPU history overlay for Cockpit
- Adds GPU history to the built-in Cockpit Metrics page. Built from
- Cockpit 360 and available on Cockpit 360 and later.
+Description: Experimental GPU history overlay for Cockpit
+ Adds GPU history to the built-in Cockpit Metrics page on Cockpit 360
+ and later. Disabled until enabled with cockpit-gpu-metrics360 enable.
 CONTROL
 
 for file in "$overlay"/*; do
