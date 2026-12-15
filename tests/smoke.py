@@ -107,7 +107,15 @@ def check_archive(scratch):
     print("Cockpit replayed two 10-second PCP samples with distinct values for both GPUs.")
 
 
+def check_labels():
+    assert collect.compact_label("Sun LE [Radeon HD 8550M / R5 M230]", "Advanced Micro Devices, Inc. [AMD/ATI]") == "AMD Radeon HD 8550M"
+    assert collect.compact_label("Haswell-ULT Integrated Graphics Controller", "Intel Corporation") == "Intel Haswell-ULT"
+    assert collect.compact_label("Iris Xe Graphics", "") == "Iris Xe Graphics"
+    assert collect.compact_label(None, "Intel Corporation") is None
+
+
 def main():
+    check_labels()
     devices = check_discovery()
     with tempfile.TemporaryDirectory() as scratch:
         check_mmv(Path(scratch), devices)

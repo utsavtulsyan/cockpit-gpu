@@ -11,7 +11,6 @@ import os
 from pathlib import Path
 import pwd
 import re
-import shlex
 import stat
 import struct
 import subprocess
@@ -26,7 +25,7 @@ RUNTIME = Path("/run/cockpit-gpu")
 DRM = Path("/sys/class/drm")
 PMU = Path("/sys/bus/event_source/devices")
 PCI_ADDRESS = re.compile(r"([0-9a-f]{4}):([0-9a-f]{2}):([0-9a-f]{2})\.([0-7])")
-DRIVERS = {"i915": "Intel", "amdgpu": "AMD"}
+DRIVERS = {"i915", "amdgpu"}
 ENGINES = ("rcs0", "vcs0", "bcs0", "vecs0")
 METRICS = (
     "render", "video", "copy", "enhance",
@@ -40,7 +39,8 @@ class GPU:
     address: str
     pci: Path
     driver: str
-    name: str
+    name: str | None
+    label: str | None
     nodes: tuple
 
     @property
@@ -49,18 +49,36 @@ class GPU:
         return ctypes.c_int32(domain << 16 | bus << 8 | device << 3 | function).value
 
 
-def product_name(address, fallback):
+def compact_label(model, vendor):
+    if not model:
+        return None
+    variant = re.search(r"\[([^\[\]]+)\]$", model)
+    label = variant[1] if variant else model
+    label = label.split(" / ", 1)[0].strip()
+    label = re.sub(r"\s+(?:Integrated Graphics Controller|Graphics Controller)$", "", label, flags=re.I)
+
+    abbreviation = re.search(r"\[([^\[\]]+)\]$", vendor)
+    brand = abbreviation[1].split("/", 1)[0] if abbreviation else re.sub(
+        r"(?:,?\s+(?:Inc\.?|Corporation|Corp\.?|Ltd\.?|Limited))+$", "", vendor, flags=re.I,
+    )
+    brand = brand.strip()
+    if brand and not re.match(re.escape(brand) + r"\b", label, re.I):
+        label = f"{brand} {label}"
+    return label
+
+
+def product_info(address):
     try:
         result = subprocess.run(
-            ["/usr/bin/lspci", "-D", "-mm", "-s", address],
+            ["/usr/bin/lspci", "-D", "-vmm", "-s", address],
             check=True, capture_output=True, text=True, timeout=2,
         )
-        fields = shlex.split(result.stdout)
-        if len(fields) >= 4:
-            return fields[2] + " " + fields[3]
     except (OSError, ValueError, subprocess.SubprocessError):
-        pass
-    return fallback
+        return None, None
+
+    fields = dict(line.split(":\t", 1) for line in result.stdout.splitlines() if ":\t" in line)
+    model = fields.get("Device", "").strip() or None
+    return model, compact_label(model, fields.get("Vendor", ""))
 
 
 def discover(drm=DRM):
@@ -83,7 +101,8 @@ def discover(drm=DRM):
                         continue
         except OSError:
             continue
-        devices[pci.name] = GPU(pci.name, pci, driver, product_name(pci.name, DRIVERS[driver]), tuple(nodes))
+        name, label = product_info(pci.name)
+        devices[pci.name] = GPU(pci.name, pci, driver, name, label, tuple(nodes))
     return list(devices.values())
 
 
@@ -309,7 +328,7 @@ def publish(devices):
 def main(runtime=RUNTIME):
     devices = discover()
     snapshot(runtime / "devices.json",
-             {device.address: {"name": device.name, "driver": device.driver} for device in devices}, 0o644)
+             {device.address: {"name": device.name, "label": device.label, "driver": device.driver} for device in devices}, 0o644)
     values, mappings = publish(devices)
     integrated = next((device.address for device in devices if device.driver == "i915"
                        and device.address[5:7] == "00"), None)

@@ -128,9 +128,9 @@ function ensureDevice(address) {
         deviceList.append(card);
     }
     device.card.hidden = !matchesGpu(address);
-    device.label.textContent = address;
-    device.label.title = info?.name ?? address;
-    device.driver.textContent = info?.driver ?? "";
+    const name = info?.name;
+    device.label.textContent = name || address;
+    device.driver.textContent = [name ? address : "", info?.driver].filter(Boolean).join(" · ");
     device.canvas.setAttribute("aria-label", "GPU utilization history for " + device.label.textContent);
     const indices = info?.driver === "i915" ? [0, 1, 2, 3] :
         info?.driver === "amdgpu" ? [4, 5, 7] : [0, 1, 2, 3, 4, 5, 7];
