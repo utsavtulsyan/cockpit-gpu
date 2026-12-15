@@ -1,9 +1,10 @@
 Package: cockpit-gpu
-Version: 0.1.0~preview5-1
+Version: 0.1.0~preview6-1
 Architecture: amd64
 Section: admin
 Priority: optional
-Maintainer: cockpit-gpu contributors <cockpit-gpu@users.noreply.github.com>
+Maintainer: utsavtulsyan
+Homepage: https://github.com/utsavtulsyan/cockpit-gpu
 Depends: cockpit (>= 360), pcp, python3, python3-pcp, pciutils, init-system-helpers, libsystemd0
 Recommends: radeontop
 Description: GPU metrics and history for Cockpit

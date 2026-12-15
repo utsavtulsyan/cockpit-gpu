@@ -1,0 +1,87 @@
+#!/bin/sh
+# Run as root in a disposable Ubuntu 26.04 amd64 system with systemd as PID 1.
+set -eu
+
+wait_for_history() {
+    archive=/var/log/pcp/pmlogger/cockpit-gpu
+    for service in cockpit-gpu.service cockpit-gpu-archive.service; do
+        systemctl is-active --quiet "$service"
+        systemctl is-enabled --quiet "$service"
+    done
+    for i in $(seq 1 30); do
+        for index in "$archive"/*.index; do
+            if [ -f "$index" ] && pminfo -a "$index" -f mmv.cockpit_gpu.device_count 2>/dev/null | grep -q 'value'; then
+                printf '%s\n' 'Collector, PCP history, and service enablement passed.'
+                return
+            fi
+        done
+        sleep 1
+    done
+    journalctl --no-pager -u cockpit-gpu -u cockpit-gpu-archive -n 40 >&2
+    exit 1
+}
+
+check_running() {
+    test "$(dpkg-query -W -f='${Status}' cockpit-gpu)" = 'install ok installed'
+    wait_for_history
+    cockpit-bridge --packages | grep -q '^cockpit_gpu[[:space:]]'
+}
+
+test "$(id -u)" -eq 0
+test "$(cat /proc/1/comm)" = systemd
+if [ "${1:-}" = --verify-after-reboot ]; then
+    test "$#" -eq 1
+    check_running
+    exit
+fi
+
+test "$#" -eq 2 || {
+    printf '%s\n' 'Usage: tests/package-lifecycle OLD.deb NEW.deb' >&2
+    exit 2
+}
+if dpkg-query -W cockpit-gpu >/dev/null 2>&1; then
+    printf '%s\n' 'Run this only on a clean system with no cockpit-gpu package.' >&2
+    exit 1
+fi
+old=$(realpath "$1")
+new=$(realpath "$2")
+for package in "$old" "$new"; do
+    test "$(dpkg-deb -f "$package" Package)" = cockpit-gpu
+done
+old_version=$(dpkg-deb -f "$old" Version)
+new_version=$(dpkg-deb -f "$new" Version)
+dpkg --compare-versions "$old_version" lt "$new_version"
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+chmod 0755 "$work"
+install -m 0644 "$old" "$work/old.deb"
+install -m 0644 "$new" "$work/new.deb"
+export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l
+
+apt-get install -y "$work/old.deb"
+check_running
+apt-get install -y "$work/new.deb"
+test "$(dpkg-query -W -f='${Version}' cockpit-gpu)" = "$new_version"
+check_running
+systemctl restart cockpit-gpu.service cockpit-gpu-archive.service
+check_running
+
+apt-get remove -y cockpit-gpu
+for unit in cockpit-gpu.service cockpit-gpu-archive.service; do
+    if systemctl is-active --quiet "$unit"; then
+        printf 'Unexpected active unit %s after removal.\n' "$unit" >&2
+        exit 1
+    fi
+done
+test ! -e /etc/pcp/pmlogger/control.d/cockpit-gpu
+test ! -L /etc/pcp/pmlogger/control.d/cockpit-gpu
+pcp_state=$(pcp)
+if printf '%s\n' "$pcp_state" | grep -q '/pmlogger/cockpit-gpu/'; then
+    printf '%s\n' 'GPU archive logger remains active after removal.' >&2
+    exit 1
+fi
+
+apt-get purge -y cockpit-gpu
+test ! -e /etc/pcp/pmlogger/config.cockpit-gpu
+test -n "$(find /var/log/pcp/pmlogger/cockpit-gpu -name '*.index' -print -quit)"
+printf '%s\n' 'Fresh install, upgrade, restart, removal, purge, and archive retention passed.'

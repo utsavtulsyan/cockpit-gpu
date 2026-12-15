@@ -10,7 +10,7 @@ On an amd64 Ubuntu system with `dpkg-deb`:
 
 ```sh
 ./packaging/build-deb
-sudo apt install ./dist/cockpit-gpu_0.1.0~preview5-1_amd64.deb
+sudo apt install ./dist/cockpit-gpu_0.1.0~preview6-1_amd64.deb
 ```
 
 Sign out of Cockpit and sign in again, then select **System → GPU Metrics**. The app records every 10 seconds, starting at installation. Use the history selector to choose a range between 5 minutes and 24 hours. Click a chart or use the history slider to inspect an individual reading.
@@ -42,11 +42,18 @@ The prototype used the `lenovo_graphics` Cockpit package and the `lenovo-gpu.ser
 
 The current package uses **System → GPU Metrics** and records history in the dedicated `cockpit-gpu` archive.
 
+## Feedback
+
+Share bugs and feature requests in [GitHub Issues](https://github.com/utsavtulsyan/cockpit-gpu/issues). For bugs, include the Cockpit version, GPU driver, and steps to reproduce.
+
 ## Development and releases
 
 Run the hardware and PCP smoke tests on the target machine with `python3 tests/smoke.py`. Run `node tests/history.cjs` to check per-device history and time-range handling. Build the release artifact with `./packaging/build-deb`. The package includes AppStream add-on metadata for repositories that publish an application catalog. [Cockpit application packaging](https://cockpit-project.org/blog/making-a-cockpit-application.html)
 
-For public distribution, add the project homepage to the AppStream metadata once the repository has a public URL and set the Debian maintainer contact in `packaging/control`.
+Before distributing a binary, run `sudo tests/package-lifecycle OLD.deb NEW.deb`
+in a disposable Ubuntu 26.04 amd64 VM with systemd. To check boot startup,
+install the new package again, reboot the VM, and run
+`sudo tests/package-lifecycle --verify-after-reboot`.
 
 The standalone app is MIT licensed. The AppStream metadata is CC0-1.0.
 
@@ -61,18 +68,26 @@ control those columns. Each GPU name in the live table links to that device’s 
 processes by PCI address. CPU, memory, disk and network continue to use the standard sources,
 and GPU data comes from the packaged collector's separate PCP archive.
 
-With Node.js, npm, Git, curl, and GNU gettext installed, build the overlay:
+Build and package the optional integration on Ubuntu with Node.js, npm, Git,
+curl, GNU gettext, and `dpkg-deb` installed:
 
 ```sh
 ./integration/build-overlay
+./integration/package-overlay
+sudo apt install ./dist/cockpit-gpu-metrics360_0.1.0~preview6-1_all.deb
 ```
 
-On a Cockpit **360** host with `cockpit-gpu` installed, place the generated
-`cockpit_gpu_metrics360` directory in `~/.local/share/cockpit/` for the Cockpit
-login that should use it. Sign out and back in to pick up the package. To switch
-back to the stock Metrics page, move the overlay directory out of
-`~/.local/share/cockpit/`. Rebuild against the new Cockpit release before using
-the overlay after a Cockpit upgrade.
+The companion package requires the exact Ubuntu `cockpit-system` and
+`cockpit-bridge` version `360-1`. Remove `cockpit-gpu-metrics360` to restore
+the stock Metrics page and before upgrading to a different Cockpit version.
+If you previously installed the experimental overlay manually, move
+`~/.local/share/cockpit/cockpit_gpu_metrics360` outside Cockpit's search path
+before using the companion package. Sign out and back in after changing it.
+
+Publish the generated `cockpit-gpu-metrics360-source.tar.gz` alongside any
+compiled overlay package. It contains the verified upstream source archive,
+the integration patch, build scripts, and the pinned npm lockfile. The compiled
+package includes the collected dependency license notices.
 
 The overlay patch derives from [Cockpit tag 360](https://github.com/cockpit-project/cockpit/tree/360)
 and is LGPL-2.1-or-later, as described in `integration/LGPL-2.1.txt`.

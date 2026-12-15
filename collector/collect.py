@@ -113,7 +113,7 @@ class IntelCounters:
         self.fds = {}
         self.previous = {}
         self.timestamp = None
-        pmu = pmu_root / ("i915_" + device.address.replace(":", "_").replace(".", "_"))
+        pmu = pmu_root / ("i915_" + device.address.replace(":", "_"))
         if not pmu.exists() and device.address == integrated:
             pmu = pmu_root / "i915"
         libc = ctypes.CDLL(None, use_errno=True)

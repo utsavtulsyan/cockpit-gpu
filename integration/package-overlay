@@ -1,0 +1,49 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+set -eu
+umask 022
+repo=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
+output=${1:-"$repo/dist"}
+output=$(CDPATH= cd -- "$output" && pwd)
+overlay="$output/cockpit_gpu_metrics360"
+test -f "$overlay/manifest.json"
+test -d "$overlay/notices"
+test -f "$output/cockpit-gpu-metrics360-source.tar.gz"
+version=$(sed -n 's/^Version: //p' "$repo/packaging/control")
+maintainer=$(sed -n 's/^Maintainer: //p' "$repo/packaging/control")
+homepage=$(sed -n 's/^Homepage: //p' "$repo/packaging/control")
+test -n "$homepage"
+test -n "$version"
+test -n "$maintainer"
+
+# The exact dependency and both conflicts keep an unpacked overlay off
+# incompatible hosts. Removing the package restores Cockpit's own Metrics page.
+cockpit_version=360-1
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+trap 'exit 1' HUP INT TERM
+chmod 0755 "$work"
+install -d "$work/DEBIAN" "$work/usr/share/cockpit/cockpit_gpu_metrics360" \
+    "$work/usr/share/doc/cockpit-gpu-metrics360"
+cat >"$work/DEBIAN/control" <<CONTROL
+Package: cockpit-gpu-metrics360
+Version: $version
+Architecture: all
+Section: admin
+Priority: optional
+Maintainer: $maintainer
+Homepage: $homepage
+Depends: cockpit-gpu (>= $version), cockpit-system (= $cockpit_version), cockpit-bridge (= $cockpit_version)
+Conflicts: cockpit-system (<< $cockpit_version), cockpit-system (>> $cockpit_version), cockpit-bridge (<< $cockpit_version), cockpit-bridge (>> $cockpit_version)
+Description: Optional GPU history overlay for Cockpit 360-1
+ Adds GPU history to the built-in Cockpit Metrics page on the exact
+ Ubuntu Cockpit version used to build this overlay.
+CONTROL
+
+for file in "$overlay"/*; do
+    [ "$(basename "$file")" = notices ] && continue
+    cp -R "$file" "$work/usr/share/cockpit/cockpit_gpu_metrics360/"
+done
+cp -R "$overlay/notices/." "$work/usr/share/doc/cockpit-gpu-metrics360/"
+install -m 0644 "$repo/integration/LGPL-2.1.txt" "$work/usr/share/doc/cockpit-gpu-metrics360/copyright"
+dpkg-deb -Zxz --root-owner-group --build "$work" "$output/cockpit-gpu-metrics360_${version}_all.deb"

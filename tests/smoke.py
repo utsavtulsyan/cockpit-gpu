@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from unittest.mock import Mock, patch
 
 import cpmapi
 from pcp import pmi
@@ -114,10 +115,27 @@ def check_labels():
     assert collect.compact_label(None, "Intel Corporation") is None
 
 
+def check_discrete_intel_pmu(scratch):
+    pmu = scratch / "i915_0000_03_00.0"
+    (pmu / "events").mkdir(parents=True)
+    (pmu / "type").write_text("15")
+    (pmu / "cpumask").write_text("2")
+    (pmu / "events/rcs0-busy").write_text("config=0x1")
+    device = collect.GPU("0000:03:00.0", scratch, "i915", None, None, ())
+    libc = Mock()
+    libc.syscall.return_value = 9
+    with patch.object(collect.ctypes, "CDLL", return_value=libc):
+        counters = collect.IntelCounters(device, None, pmu_root=scratch)
+    assert counters.fds == {"rcs0": 9}, counters.fds
+    assert libc.syscall.call_args.args[3] == 2
+    print("Discrete i915 PMU lookup preserves the PCI function separator.")
+
+
 def main():
     check_labels()
     devices = check_discovery()
     with tempfile.TemporaryDirectory() as scratch:
+        check_discrete_intel_pmu(Path(scratch))
         check_mmv(Path(scratch), devices)
         check_archive(Path(scratch))
 

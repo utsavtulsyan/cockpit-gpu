@@ -18,7 +18,11 @@ trap 'rm -rf "$work"' EXIT
 trap 'exit 1' HUP INT TERM
 url=https://codeload.github.com/cockpit-project/cockpit/tar.gz/refs/tags/360
 archive="$work/cockpit-360.tar.gz"
-curl -fsSL "$url" -o "$archive"
+if [ -f "$repo/cockpit-360.tar.gz" ]; then
+    cp "$repo/cockpit-360.tar.gz" "$archive"
+else
+    curl -fsSL "$url" -o "$archive"
+fi
 checksum=73f55d13615a6976531588e2e14e4b77a5bfccb3fcee7aa5235262f19c91d2b0
 actual=$(node -e 'const fs = require("node:fs"), crypto = require("node:crypto"); console.log(crypto.createHash("sha256").update(fs.readFileSync(process.argv[1])).digest("hex"));' "$archive")
 test "$actual" = "$checksum" || { printf '%s\n' 'Cockpit source checksum mismatch.' >&2; exit 1; }
@@ -27,7 +31,8 @@ mkdir "$work/source"
 tar -xzf "$archive" --strip-components=1 -C "$work/source"
 cd "$work/source"
 git apply "$repo/integration/cockpit-360.patch"
-npm install --cache "$work/npm-cache" --registry "${COCKPIT_GPU_NPM_REGISTRY:-https://registry.npmjs.org}" \
+cp "$repo/integration/cockpit-360.package-lock.json" package-lock.json
+npm ci --cache "${npm_config_cache:-$work/npm-cache}" --registry "${COCKPIT_GPU_NPM_REGISTRY:-https://registry.npmjs.org}" \
     --ignore-scripts --no-audit --no-fund
 NODE_ENV=production node build.js metrics
 
@@ -38,5 +43,22 @@ const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
 Object.assign(manifest, {name: 'metrics', priority: 10, requires: {cockpit: '360'}});
 fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 4) + '\n');
 JS
+# Stage build inputs and license notices alongside the generated web package.
 cp -R dist/metrics "$target"
+mkdir "$target/notices"
+cp -R LICENSES "$target/notices/cockpit"
+find node_modules -type f \( -iname 'LICENSE*' -o -iname 'COPYING*' -o -iname 'NOTICE*' \) |
+    while IFS= read -r notice; do
+        relative=${notice#node_modules/}
+        mkdir -p "$target/notices/npm/$(dirname "$relative")"
+        cp "$notice" "$target/notices/npm/$relative"
+    done
+
+mkdir -p "$work/release-source/integration" "$work/release-source/packaging"
+cp "$archive" "$work/release-source/cockpit-360.tar.gz"
+cp "$repo/integration/build-overlay" "$repo/integration/package-overlay" \
+    "$repo/integration/cockpit-360.patch" "$repo/integration/cockpit-360.package-lock.json" \
+    "$repo/integration/LGPL-2.1.txt" "$work/release-source/integration/"
+cp "$repo/packaging/control" "$work/release-source/packaging/"
+tar -czf "$output/cockpit-gpu-metrics360-source.tar.gz" -C "$work/release-source" .
 printf '%s\n' "$target"
