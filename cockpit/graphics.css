@@ -49,4 +49,6 @@ th, td { text-align: left; padding: 8px; border-bottom: 1px solid var(--line); }
 .sample-control input { flex: 1 1 180px; max-width: 440px; min-width: 100px; }
 .sample-control output, .sample-reading { color: var(--muted); font-variant-numeric: tabular-nums; }
 .sample-reading { margin-top: 8px; min-height: 3em; }
-.device-address { color: var(--muted); font: 13px ui-monospace, monospace; margin: -8px 0 10px; }
+.device-driver { color: var(--muted); font: 13px ui-monospace, monospace; margin: -8px 0 10px; }
+
+.title-group { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px 16px; }

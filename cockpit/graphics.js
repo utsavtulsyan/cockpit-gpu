@@ -17,12 +17,16 @@ const range = document.querySelector("#range");
 const sampleControl = document.querySelector("#sample");
 const sampleTime = document.querySelector("#sample-time");
 const status = document.querySelector("#status");
+const allGpus = document.querySelector("#all-gpus");
+const pciAddress = /^[\da-f]{4}:[\da-f]{2}:[\da-f]{2}\.[0-7]$/i;
 const clientStatus = document.querySelector("#client-status");
 const clientTable = document.querySelector("#clients");
 const deviceTemplate = document.querySelector("#device-template");
 const deviceList = document.querySelector("#devices");
 const devices = new Map();
 let inventory = {};
+let selectedGpu = gpuFromLocation();
+allGpus.hidden = selectedGpu === null;
 let loginUid = null;
 cockpit.user().then(user => { loginUid = user.id; }).catch(() => {});
 const timestampFormat = new Intl.DateTimeFormat(undefined, {dateStyle: "medium", timeStyle: "medium"});
@@ -35,20 +39,44 @@ let clientRead = null;
 let liveMessage = "";
 let historyMessage = "";
 
+function gpuFromLocation() {
+    const path = cockpit.location.path;
+    return path.length === 2 && path[0] === "gpu" && pciAddress.test(path[1])
+        ? path[1].toLowerCase() : null;
+}
+
+function matchesGpu(address) {
+    return selectedGpu === null || address === selectedGpu;
+}
+
+function gpuInstances() {
+    return selectedGpu === null ? {} : {instances: [selectedGpu]};
+}
+
+function updateRoute() {
+    const address = gpuFromLocation();
+    if (address === selectedGpu) return;
+    stop();
+    selectedGpu = address;
+    allGpus.hidden = selectedGpu === null;
+    history = [];
+    inspectedTime = null;
+    clientTable.replaceChildren();
+    clientStatus.textContent = "Loading GPU processes…";
+    devices.forEach(({card}, key) => { card.hidden = !matchesGpu(key); });
+    Object.keys(inventory).filter(matchesGpu).forEach(ensureDevice);
+    liveMetrics({});
+    showSample();
+    paint();
+    updateVisibility();
+}
+
 function statusText() {
     status.textContent = [liveMessage, historyMessage].filter(Boolean).join(" ");
 }
 
 function known(value) {
     return typeof value === "number" && Number.isFinite(value) && value >= 0;
-}
-
-function gpuLabel(address) {
-    const driver = inventory[address]?.driver;
-    if (!driver) return "GPU " + address;
-    const label = driver === "i915" ? "Intel GPU" : "AMD GPU";
-    const count = Object.values(inventory).filter(device => device.driver === driver).length;
-    return count > 1 ? label + " (" + address + ")" : label;
 }
 
 function serviceCell(cell, service) {
@@ -81,7 +109,6 @@ function ensureDevice(address) {
         const card = deviceTemplate.content.firstElementChild.cloneNode(true);
         const label = card.querySelector("h2");
         const canvas = card.querySelector("canvas");
-        card.querySelector(".device-address").textContent = address;
         const details = card.querySelector("dl");
         const readings = new Map();
         for (const index of [0, 1, 2, 3, 4, 5, 7]) {
@@ -96,12 +123,14 @@ function ensureDevice(address) {
             readings.set(index, {group, value});
         }
         canvas.addEventListener("pointerdown", inspectChart);
-        device = {label, canvas, readings, output: card.querySelector(".sample-reading")};
+        device = {card, label, canvas, readings, driver: card.querySelector(".device-driver"), output: card.querySelector(".sample-reading")};
         devices.set(address, device);
         deviceList.append(card);
     }
-    device.label.textContent = gpuLabel(address);
+    device.card.hidden = !matchesGpu(address);
+    device.label.textContent = address;
     device.label.title = info?.name ?? address;
+    device.driver.textContent = info?.driver ?? "";
     device.canvas.setAttribute("aria-label", "GPU utilization history for " + device.label.textContent);
     const indices = info?.driver === "i915" ? [0, 1, 2, 3] :
         info?.driver === "amdgpu" ? [4, 5, 7] : [0, 1, 2, 3, 4, 5, 7];
@@ -121,7 +150,7 @@ function formatMetric(values, index) {
 }
 
 function liveMetrics(values) {
-    Object.keys(values).forEach(ensureDevice);
+    Object.keys(values).filter(matchesGpu).forEach(ensureDevice);
     devices.forEach(({readings}, address) => {
         readings.forEach(({value}, index) => {
             value.textContent = formatMetric(values[address] ?? [], index);
@@ -266,6 +295,7 @@ function refreshHistory(reset = false) {
     statusText();
     const channel = metricsChannel(archive, {
         timestamp: start, interval: archiveInterval, limit: Math.ceil(span / archiveInterval) + 1,
+        ...gpuInstances(),
     }, batch => points.push(...batch), detail => {
         if (replay !== channel) return;
         replay = null;
@@ -277,7 +307,7 @@ function refreshHistory(reset = false) {
         historyMessage = history.length ? "" : detail.problem && detail.problem !== "not-found"
             ? "GPU history is unavailable." : "Waiting for the GPU archive.";
         statusText();
-        history.forEach(point => Object.keys(point.values).forEach(address => {
+        history.forEach(point => Object.keys(point.values).filter(matchesGpu).forEach(address => {
             if (!devices.has(address)) ensureDevice(address);
         }));
         showSample();
@@ -298,16 +328,17 @@ async function refreshClients() {
             clientStatus.textContent = "Waiting for current process data.";
             return;
         }
-        for (const client of snapshot.clients) {
+        const clients = snapshot.clients.filter(client => matchesGpu(client.gpu));
+        for (const client of clients) {
             const row = clientTable.insertRow();
             const activity = client.active === null ? "Device open" : client.active ? "Active" : "Idle during sample";
-            for (const value of [gpuLabel(client.gpu), client.name, client.user, client.pid, activity])
+            for (const value of [client.gpu, client.name, client.user, client.pid, activity])
                 row.insertCell().textContent = value;
             serviceCell(row.insertCell(), client.service);
         }
-        clientStatus.textContent = snapshot.clients.length
+        clientStatus.textContent = clients.length
             ? "Device open indicates a GPU client whose engine activity is unavailable."
-            : "No processes have either GPU open.";
+            : selectedGpu === null ? "No processes have a GPU open." : "No processes have this GPU open.";
     } catch {
         if (clientRead !== file) return;
         clientTable.replaceChildren();
@@ -322,8 +353,11 @@ async function refreshInventory() {
     const file = cockpit.file("/run/cockpit-gpu/devices.json", {syntax: JSON});
     try {
         inventory = await file.read() ?? {};
-        Object.keys(inventory).forEach(ensureDevice);
-        if (!Object.keys(inventory).length && !devices.size) {
+        Object.keys(inventory).filter(matchesGpu).forEach(ensureDevice);
+        if (selectedGpu !== null && !inventory[selectedGpu]) {
+            liveMessage = "GPU " + selectedGpu + " is not currently detected.";
+            statusText();
+        } else if (!Object.keys(inventory).length && !devices.size) {
             liveMessage = "No supported Intel i915 or AMD amdgpu devices detected.";
             statusText();
         }
@@ -354,10 +388,13 @@ function updateVisibility() {
         if (!live) {
             liveMessage = "Connecting to GPU metrics…";
             statusText();
-            const channel = metricsChannel("pmcd", {interval: 10000}, batch => {
+            const channel = metricsChannel("pmcd", {interval: 10000, ...gpuInstances()}, batch => {
                 if (!batch.length) return;
-                liveMetrics(batch.at(-1).values);
-                liveMessage = devices.size ? "" : "No supported Intel i915 or AMD amdgpu devices detected.";
+                const readings = batch.at(-1).values;
+                liveMetrics(readings);
+                liveMessage = Object.keys(readings).some(matchesGpu) ? "" : selectedGpu === null
+                    ? "No supported Intel i915 or AMD amdgpu devices detected."
+                    : "Live metrics are unavailable for GPU " + selectedGpu + ".";
                 statusText();
             }, () => {
                 if (live !== channel) return;
@@ -380,6 +417,7 @@ function updateVisibility() {
 
 new ResizeObserver(paint).observe(document.querySelector(".cards"));
 new MutationObserver(paint).observe(document.documentElement, {attributeFilter: ["class"]});
+cockpit.addEventListener("locationchanged", updateRoute);
 range.addEventListener("change", () => refreshHistory(true));
 sampleControl.addEventListener("input", () => {
     const index = Number(sampleControl.value);

@@ -13,6 +13,7 @@ class Element {
     }
 
     append() {}
+    replaceChildren() {}
     setAttribute() {}
     addEventListener(name, callback) { this.events[name] = callback; }
     getBoundingClientRect() { return {width: 0, height: 0}; }
@@ -33,7 +34,7 @@ const context = vm.createContext({
     clearInterval, document: {hidden: true, documentElement: new Element(),
         querySelector: get, createElement: () => new Element(), addEventListener() {}},
     window: {addEventListener() {}}, MutationObserver: Observer, ResizeObserver: Observer,
-    cockpit: {hidden: true, user: async () => ({id: 1000}), addEventListener() {}, channel(options) {
+    cockpit: {hidden: true, location: {path: []}, user: async () => ({id: 1000}), addEventListener() {}, channel(options) {
         const channel = new Element();
         channel.options = options;
         channel.close = () => {};
@@ -80,4 +81,13 @@ get("#range").events.change();
 assert.equal(channels[2].options.interval, 10000);
 assert.equal(channels[2].options.limit, 8641);
 assert.equal(run("history.length"), 0);
-console.log("Per-GPU chart readings, sample inspection, and history ranges passed.");
+run('cockpit.location.path = ["gpu", "0000:03:00.0"]; updateRoute()');
+assert.equal(run("selectedGpu"), amd);
+assert.equal(run("devices.get('0000:00:02.0').card.hidden"), true);
+assert.equal(run("devices.get('0000:03:00.0').card.hidden"), false);
+run("refreshHistory()");
+assert.deepEqual(Array.from(channels[3].options.instances), [amd]);
+run('cockpit.location.path = []; updateRoute()');
+assert.equal(run("selectedGpu"), null);
+assert.equal(run("devices.get('0000:00:02.0').card.hidden"), false);
+console.log("Per-GPU history, range selection, and device links passed.");

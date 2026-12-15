@@ -230,12 +230,12 @@
 +
 +
 +.current-gpu-devices {
-+  display: grid;
-+  gap: var(--pf-t--global--spacer--md);
++  max-block-size: 24rem;
++  overflow: auto;
  }
 +
 +.current-gpu-services {
-+  margin-block-start: var(--pf-t--global--spacer--sm);
++  margin: 0;
 +}
 +
 +.metrics.metrics-with-gpu {
@@ -257,7 +257,7 @@
 +}
 --- /dev/null
 +++ b/pkg/metrics/gpu.jsx
-@@ -0,0 +1,229 @@
+@@ -0,0 +1,239 @@
 +/*
 + * SPDX-License-Identifier: LGPL-2.1-or-later
 + */
@@ -265,7 +265,7 @@
 +import React, { useEffect, useState } from 'react';
 +import { Button } from '@patternfly/react-core/dist/esm/components/Button/index.js';
 +import { Card, CardBody, CardHeader, CardTitle } from '@patternfly/react-core/dist/esm/components/Card/index.js';
-+import { Progress } from '@patternfly/react-core/dist/esm/components/Progress/index.js';
++import { Table, TableGridBreakpoint, TableVariant, Tbody, Td, Th, Thead, Tr } from '@patternfly/react-table';
 +
 +import cockpit from 'cockpit';
 +
@@ -287,16 +287,7 @@
 +        return Object.entries(await file.read() ?? {})
 +                .filter(([address, info]) => /^[\da-f]{4}:[\da-f]{2}:[\da-f]{2}\.[0-7]$/i.test(address) &&
 +                    info && ['i915', 'amdgpu'].includes(info.driver))
-+                .map(([address, info], index, devices) => {
-+                    const vendor = info.driver === 'i915' ? _('Intel GPU') : _('AMD GPU');
-+                    return {
-+                        address,
-+                        ...info,
-+                        column: devices.filter(([, other]) => other.driver === info.driver).length > 1
-+                            ? cockpit.format(_('$0 ($1)'), vendor, address)
-+                            : vendor,
-+                    };
-+                });
++                .map(([address, info]) => ({ address, ...info, column: address }));
 +    } catch {
 +        return [];
 +    } finally {
@@ -370,18 +361,31 @@
 +    });
 +}
 +
-+function GpuServices({ snapshot, address, loginUid }) {
-+    if (!snapshot || Date.now() - snapshot.at * 1000 > 30000)
-+        return null;
++function followCockpitLink(event) {
++    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
++        return;
++    event.preventDefault();
++    cockpit.jump(event.currentTarget.getAttribute('href'));
++}
 +
-+    const services = new Map();
-+    for (const client of snapshot.clients) {
-+        const service = client.service;
-+        if (client.gpu === address && service)
-+            services.set(JSON.stringify([service.owner, service.unit]), service);
++function servicesByGpu(snapshot) {
++    const devices = new Map();
++    if (!snapshot || Date.now() - snapshot.at * 1000 > 30000)
++        return devices;
++
++    for (const { gpu, service } of snapshot.clients) {
++        if (service) {
++            if (!devices.has(gpu))
++                devices.set(gpu, new Map());
++            devices.get(gpu).set(JSON.stringify([service.owner, service.unit]), service);
++        }
 +    }
-+    if (!services.size)
-+        return null;
++    return devices;
++}
++
++function GpuServices({ services, loginUid }) {
++    if (!services?.size)
++        return <span aria-label={_('No service detected')}>{'—'}</span>;
 +
 +    return (
 +        <ul className="current-gpu-services">
@@ -392,12 +396,7 @@
 +                return (
 +                    <li key={key}>
 +                        {canLink ? <Button component="a" variant="link" isInline href={url} title={unit}
-+                                           onClick={event => {
-+                                               if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
-+                                                   event.preventDefault();
-+                                                   cockpit.jump(url);
-+                                               }
-+                                           }}>{name}</Button> : name}
++                                           onClick={followCockpitLink}>{name}</Button> : name}
 +                    </li>
 +                );
 +            })}
@@ -451,38 +450,49 @@
 +    if (!devices.length)
 +        return null;
 +
++    const clients = servicesByGpu(snapshot);
 +    return (
 +        <Card id="current-gpu-metrics">
-+            <CardHeader actions={{
-+                actions: <Button variant="link" isInline onClick={() => cockpit.jump('/cockpit_gpu')}>{_('GPU details')}</Button>,
-+            }}>
++            <CardHeader>
 +                <CardTitle>{_('GPU')}</CardTitle>
 +            </CardHeader>
 +            <CardBody className="current-gpu-devices">
-+                {devices.map(device => {
-+                    const readings = values.get(device.address) ?? [];
-+                    const usage = utilization(device, readings);
-+                    const hasVram = known(readings[5]) && known(readings[6]);
-+                    return (
-+                        <div key={device.address} data-gpu={device.address}>
-+                            <strong title={cockpit.format(_('$0 ($1)'), device.name, device.address)}>
-+                                {device.column}
-+                            </strong>
-+                            {usage === null
-+                                ? <div>{_('Utilization unavailable')}</div>
-+                                : <Progress
-+                                       aria-label={device.column}
-+                                       className="pf-m-sm"
-+                                       title={device.driver === 'i915' ? _('Busiest engine') : _('GPU utilization')}
-+                                       value={Math.round(usage)}
-+                                       min={0} max={100} />}
-+                            {hasVram && <div>{cockpit.format(_('$0 / $1 VRAM'),
-+                                                             cockpit.format_bytes(readings[5]),
-+                                                             cockpit.format_bytes(readings[6]))}</div>}
-+                            <GpuServices snapshot={snapshot} address={device.address} loginUid={loginUid} />
-+                        </div>
-+                    );
-+                })}
++                <Table aria-label={_('GPU usage')} variant={TableVariant.compact}
++                       gridBreakPoint={TableGridBreakpoint.none} isStickyHeader borders={false}>
++                    <Thead>
++                        <Tr>
++                            <Th>{_('PCI address')}</Th>
++                            <Th>{_('Utilization')}</Th>
++                            <Th>{_('VRAM')}</Th>
++                            <Th>{_('Services')}</Th>
++                        </Tr>
++                    </Thead>
++                    <Tbody>
++                        {devices.map(device => {
++                            const readings = values.get(device.address) ?? [];
++                            const usage = utilization(device, readings);
++                            const hasVram = known(readings[5]) && known(readings[6]);
++                            const route = '/cockpit_gpu#' + cockpit.location.encode(['gpu', device.address]);
++                            return (
++                                <Tr key={device.address} data-gpu={device.address}>
++                                    <Td>
++                                        <Button component="a" variant="link" isInline href={route}
++                                                title={cockpit.format(_('$0 ($1)'), device.name, device.address)}
++                                                onClick={followCockpitLink}>{device.column}</Button>
++                                    </Td>
++                                    <Td title={device.driver === 'i915' ? _('Busiest engine') : _('GPU utilization')}>
++                                        {usage === null ? _('Unavailable') : cockpit.format(_('$0%'), Math.round(usage))}
++                                    </Td>
++                                    <Td>
++                                        {hasVram ? cockpit.format(_('$0 / $1'), cockpit.format_bytes(readings[5]),
++                                                                  cockpit.format_bytes(readings[6])) : '—'}
++                                    </Td>
++                                    <Td><GpuServices services={clients.get(device.address)} loginUid={loginUid} /></Td>
++                                </Tr>
++                            );
++                        })}
++                    </Tbody>
++                </Table>
 +            </CardBody>
 +        </Card>
 +    );
