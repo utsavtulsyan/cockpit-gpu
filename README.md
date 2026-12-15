@@ -34,7 +34,13 @@ cockpit-bridge --packages
 sudo apt remove cockpit-gpu
 ```
 
-Removal stops the collector and archive writer. PCP archives remain on disk. The package has its own Cockpit navigation entry and archive, so it can be tested alongside earlier host-local GPU dashboards.
+Removal stops the collector and archive writer. PCP archives remain on disk.
+
+## Migrating from the Lenovo Graphics prototype
+
+The prototype used the `lenovo_graphics` Cockpit package and the `lenovo-gpu.service` collector. When migrating, retire both copies of the prototype package if present, under `~/.local/share/cockpit/` and `/usr/local/share/cockpit/`. Disable the old collector and retire its specific PCP logger control entry for `lenovo-gpu`. Leave the existing archives under `/var/log/pcp/pmlogger/lenovo-gpu` available for historical queries.
+
+The current package uses **System → GPU Metrics** and records history in the dedicated `cockpit-gpu` archive.
 
 ## Development and releases
 
