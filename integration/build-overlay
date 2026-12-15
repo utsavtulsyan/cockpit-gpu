@@ -1,0 +1,42 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+set -eu
+umask 022
+
+repo=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
+output=${1:-"$repo/dist"}
+mkdir -p "$output"
+output=$(CDPATH= cd -- "$output" && pwd)
+target="$output/cockpit_gpu_metrics360"
+if [ -e "$target" ]; then
+    printf '%s\n' "Overlay already exists at $target. Choose a fresh output directory." >&2
+    exit 1
+fi
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+trap 'exit 1' HUP INT TERM
+url=https://codeload.github.com/cockpit-project/cockpit/tar.gz/refs/tags/360
+archive="$work/cockpit-360.tar.gz"
+curl -fsSL "$url" -o "$archive"
+checksum=73f55d13615a6976531588e2e14e4b77a5bfccb3fcee7aa5235262f19c91d2b0
+actual=$(node -e 'const fs = require("node:fs"), crypto = require("node:crypto"); console.log(crypto.createHash("sha256").update(fs.readFileSync(process.argv[1])).digest("hex"));' "$archive")
+test "$actual" = "$checksum" || { printf '%s\n' 'Cockpit source checksum mismatch.' >&2; exit 1; }
+
+mkdir "$work/source"
+tar -xzf "$archive" --strip-components=1 -C "$work/source"
+cd "$work/source"
+git apply "$repo/integration/cockpit-360.patch"
+npm install --cache "$work/npm-cache" --registry "${COCKPIT_GPU_NPM_REGISTRY:-https://registry.npmjs.org}" \
+    --ignore-scripts --no-audit --no-fund
+NODE_ENV=production node build.js metrics
+
+node --input-type=module <<'JS'
+import fs from 'node:fs';
+const manifestPath = 'dist/metrics/manifest.json';
+const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+Object.assign(manifest, {name: 'metrics', priority: 10, requires: {cockpit: '360'}});
+fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 4) + '\n');
+JS
+cp -R dist/metrics "$target"
+printf '%s\n' "$target"

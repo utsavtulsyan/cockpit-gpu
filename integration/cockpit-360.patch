@@ -1,0 +1,429 @@
+--- a/pkg/metrics/metrics.jsx
++++ b/pkg/metrics/metrics.jsx
+@@ -3,7 +3,7 @@
+  * SPDX-License-Identifier: LGPL-2.1-or-later
+  */
+ 
+-import React, { useState, createRef } from 'react';
++import React, { useEffect, useState, createRef } from 'react';
+ 
+ import { Alert } from "@patternfly/react-core/dist/esm/components/Alert/index.js";
+ import { Breadcrumb, BreadcrumbItem } from "@patternfly/react-core/dist/esm/components/Breadcrumb/index.js";
+@@ -49,6 +49,8 @@
+ import { ModalError } from "cockpit-components-inline-notification.jsx";
+ import { FirewalldRequest } from "cockpit-components-firewalld-request.jsx";
+ 
++import { CurrentGpu, gpuKey, loadGpuHistory, readGpuDevices } from './gpu.jsx';
++
+ import "./metrics.scss";
+ import "journal.css";
+ import { getPackageManager } from 'packagemanager.js';
+@@ -945,11 +947,14 @@
+                         </Table>
+                     </CardBody>
+                 </Card>
++                <CurrentGpu devices={this.props.gpuDevices} />
+             </Gallery>
+         );
+     }
+ }
+ 
++const graphStyle = resource => resource.startsWith('gpu-') ? 'gpu' : resource;
++
+ const SvgGraph = ({ data, resource, have_sat }) => {
+     const dataPoints = key => (
+         "0 0, " + // start polygon at (0, 0)
+@@ -1064,14 +1069,18 @@
+             if (resource === "memory" && !swapTotal)
+                 have_sat = false;
+ 
++            const style = graphStyle(resource);
++            const firstForResource = style === "gpu"
++                ? this.props.data.find(sample => typeof sample?.["use_" + resource] === "number")
++                : first;
+             let graph = null;
+-            if (this.props.events) {
++            if (this.props.events && firstForResource) {
+                 // render full SVG graphs for "expanded" minutes with events
+                 graph = <SvgGraph key={resource} data={this.props.data} resource={resource} have_sat={have_sat} />;
+-            } else if (first) {
++            } else if (firstForResource) {
+                 // render simple bars for "compressed" minutes without events
+                 graph = <>
+-                    <div className="polygon-use compressed" style={{ "--utilization": first["use_" + resource] || 0 }} />
++                    <div className="polygon-use compressed" style={{ "--utilization": firstForResource["use_" + resource] || 0 }} />
+                     { have_sat && <div className="polygon-sat compressed" style={{ "--saturation": first["sat_" + resource] || 0 }} /> }
+                 </>;
+             }
+@@ -1079,7 +1088,7 @@
+             return (
+                 <div
+                     key={ resource + this.props.startTime + this.props.minute }
+-                    className={ ("metrics-data metrics-data-" + resource) + (first ? " valid-data" : " empty-data") + (have_sat ? " have-saturation" : "") }
++                    className={ ("metrics-data metrics-data-" + style) + (firstForResource ? " valid-data" : " empty-data") + (have_sat ? " have-saturation" : "") }
+                     aria-hidden="true"
+                     { ...(this.props.isExpanded && { onMouseMove: this.onHover }) }
+                 >
+@@ -1168,7 +1177,8 @@
+     }
+ 
+     shouldComponentUpdate(nextProps, nextState) {
+-        if (this.state.dataItems !== nextProps.data.length ||
++        if (this.props.data !== nextProps.data ||
++            this.state.dataItems !== nextProps.data.length ||
+             this.state.isHourExpanded !== nextState.isHourExpanded ||
+             this.props.startTime !== nextProps.startTime ||
+             this.props.boots !== nextProps.boots ||
+@@ -1238,7 +1248,7 @@
+         for (let minute = minutes - 1; minute >= 0; --minute) {
+             const dataOffset = minute * SAMPLES_PER_MIN;
+             const dataSlice = normData.slice(dataOffset, dataOffset + SAMPLES_PER_MIN);
+-            const rawSlice = this.props.data.slice(dataOffset, dataOffset + SAMPLES_PER_MIN);
++            const rawSlice = data.slice(dataOffset, dataOffset + SAMPLES_PER_MIN);
+             const is_boot = this.props.boots.includes(minute);
+ 
+             minuteGraphs.push(
+@@ -1551,6 +1561,17 @@
+         // Timestamp representing today midnight to calculate other days for date select
+         this.today_midnight = null;
+         this.columns = [["cpu", _("CPU")], ["memory", _("Memory")], ["disks", _("Disk I/O")], ["network", _("Network")]];
++        this.gpuColumns = props.gpuDevices.map(device => {
++            const key = gpuKey(device.address);
++            RESOURCES['use_' + key] = {
++                name: device.column,
++                event_description: device.column,
++                normalize: usage => usage / 100,
++                format: usage => cockpit.format(_("$0%"), Math.round(usage)),
++            };
++            return [key, device.column];
++        });
++        this.columns.push(...this.gpuColumns);
+ 
+         this.state = {
+             hours: [], // available hours for rendering in descending order
+@@ -1697,6 +1718,8 @@
+             "omit-instances": ["lo"],
+         });
+ 
++        const gpuHistory = loadGpuHistory(this.props.gpuDevices, load_timestamp, limit, INTERVAL);
++
+         metrics.addEventListener("message", (event, message) => {
+             debug("history metrics message", message);
+             message = JSON.parse(message);
+@@ -1767,7 +1790,7 @@
+             debug("most recent timestamp is now", this.most_recent, "=", timeformat.dateTime(this.most_recent));
+         });
+ 
+-        metrics.addEventListener("close", (event, message) => {
++        metrics.addEventListener("close", async (event, message) => {
+             if (message.problem) {
+                 debug("could not load metrics:", message.problem);
+                 this.setState({
+@@ -1777,6 +1800,17 @@
+                 });
+             } else {
+                 this.setState({ isPythonPCPInstalled: true });
++                const changedHours = new Set();
++                for (const [timestamp, sample] of await gpuHistory) {
++                    const hour = Math.floor(timestamp / MSEC_PER_H) * MSEC_PER_H;
++                    const index = Math.floor((timestamp - hour) / INTERVAL);
++                    if (!changedHours.has(hour)) {
++                        this.data[hour] = this.data[hour]?.slice() ?? [];
++                        changedHours.add(hour);
++                    }
++                    this.data[hour][index] = { ...this.data[hour][index], ...sample };
++                    new_hours.add(hour);
++                }
+                 debug("loaded metrics for timestamp", timeformat.dateTime(load_timestamp), "new hours", JSON.stringify(Array.from(new_hours)));
+                 new_hours.forEach(hour => debug("hour", hour, "data", JSON.stringify(this.data[hour])));
+ 
+@@ -1890,8 +1924,10 @@
+                     .map(itm => itm[0])
+         );
+ 
++        const hasGpuColumns = this.gpuColumns.some(([key]) => this.state.selectedVisibility[key]);
+         return (
+-            <div className="metrics" style={{ "--graph-cnt": selections.length }}>
++            <div className={"metrics" + (hasGpuColumns ? " metrics-with-gpu" : "")}
++                 style={{ "--graph-cnt": selections.length }}>
+                 <PageGroup stickyOnBreakpoint={{ default: 'top' }}>
+                     <section className="metrics-heading">
+                         <Flex className="metrics-selectors" spaceItems={{ default: 'spaceItemsSm' }}>
+@@ -1921,11 +1957,11 @@
+                                 options={columnVisibilityMenuItems} />
+                         </Flex>
+                         <Stack className="metrics-label-graph-mobile">
+-                            {[["cpu", _("CPU usage/load")], ["memory", _("Memory usage/swap")], ["disks", _("Disk I/O")], ["network", _("Network")]]
++                            {[["cpu", _("CPU usage/load")], ["memory", _("Memory usage/swap")], ["disks", _("Disk I/O")], ["network", _("Network")], ...this.gpuColumns]
+                                     .filter(itm => this.state.selectedVisibility[itm[0]])
+                                     .map(itm => (
+                                         <Flex key={itm[0]} flexWrap={{ default: 'nowrap' }} spaceItems={{ default: 'spaceItemsSm' }} alignItems={{ default: 'alignItemsBaseline' }}>
+-                                            <div className={"square label-" + itm[0]} />
++                                            <div className={"square label-" + graphStyle(itm[0])} />
+                                             <FlexItem>{itm[1]}</FlexItem>
+                                         </Flex>
+                                     ))}
+@@ -1935,6 +1971,8 @@
+                             {this.state.selectedVisibility.memory && <Label label={_("Memory")} items={[_("Usage"), ...swapTotal ? [_("Swap")] : []]} />}
+                             {this.state.selectedVisibility.disks && <Label label={_("Disk I/O")} items={[_("Usage")]} />}
+                             {this.state.selectedVisibility.network && <Label label={_("Network")} items={[_("Usage")]} />}
++                            {this.gpuColumns.filter(([key]) => this.state.selectedVisibility[key]).map(([key, label]) =>
++                                <Label key={key} label={label} items={[_("Usage")]} />)}
+                         </div>
+                     </section>
+                 </PageGroup>
+@@ -1978,6 +2016,15 @@
+ 
+ export const Application = () => {
+     const [firewalldRequest, setFirewalldRequest] = useState(null);
++    const [gpuDevices, setGpuDevices] = useState(null);
++    useEffect(() => {
++        let mounted = true;
++        readGpuDevices().then(devices => {
++            if (mounted)
++                setGpuDevices(devices);
++        });
++        return () => { mounted = false };
++    }, []);
+ 
+     return (
+         <WithDialogs>
+@@ -2003,9 +2050,10 @@
+                 { firewalldRequest &&
+                 <FirewalldRequest service={firewalldRequest.service} title={firewalldRequest.title} pageSection /> }
+                 <PageSection hasBodyWrapper={false}>
+-                    <CurrentMetrics />
++                    {gpuDevices ? <CurrentMetrics gpuDevices={gpuDevices} />
++                        : <EmptyStatePanel loading title={_("Loading...")} />}
+                 </PageSection>
+-                <MetricsHistory firewalldRequest={setFirewalldRequest} />
++                {gpuDevices && <MetricsHistory firewalldRequest={setFirewalldRequest} gpuDevices={gpuDevices} />}
+             </Page>
+         </WithDialogs>);
+ };
+--- a/pkg/metrics/metrics.scss
++++ b/pkg/metrics/metrics.scss
+@@ -304,7 +304,7 @@
+   }
+ }
+ 
+-$graphs: cpu, memory, disks, network;
++$graphs: cpu, memory, disks, network, gpu;
+ 
+ .metrics {
+   --cpu-color: var(--pf-t--global--border--color--nonstatus--purple--default);
+@@ -319,6 +319,9 @@
+   --network-color: var(--pf-t--global--icon--color--severity--undefined--default);
+   --network-color-extreme: var(--pf-t--global--icon--color--disabled);
+ 
++  --gpu-color: var(--pf-t--global--color--brand--default);
++  --gpu-color-extreme: var(--pf-t--global--color--brand--clicked);
++
+   --column-size: 10vw;
+   --half-column-size: 8vw;
+   --data-min-height: 5px;
+@@ -805,4 +808,28 @@
+       display: none;
+     }
+   }
++}
++
++
++.current-gpu-devices {
++  display: grid;
++  gap: var(--pf-t--global--spacer--md);
+ }
++
++.metrics.metrics-with-gpu {
++  --graph-column-size: 68%;
++
++  .metrics-graphs {
++    grid-template-columns: repeat(var(--graph-cnt), minmax(0, 1fr));
++  }
++
++  .metrics-label-graph {
++    overflow-wrap: anywhere;
++  }
++}
++
++@media (max-width: 800px) {
++  .metrics.metrics-with-gpu {
++    --graph-column-size: 56%;
++  }
++}
+--- /dev/null
++++ b/pkg/metrics/gpu.jsx
+@@ -0,0 +1,173 @@
++/*
++ * SPDX-License-Identifier: LGPL-2.1-or-later
++ */
++
++import React, { useEffect, useState } from 'react';
++import { Button } from '@patternfly/react-core/dist/esm/components/Button/index.js';
++import { Card, CardBody, CardHeader, CardTitle } from '@patternfly/react-core/dist/esm/components/Card/index.js';
++import { Progress } from '@patternfly/react-core/dist/esm/components/Progress/index.js';
++
++import cockpit from 'cockpit';
++
++const _ = cockpit.gettext;
++const archive = '/var/log/pcp/pmlogger/cockpit-gpu';
++const archiveInterval = 10000;
++const gauges = [
++    ['render', _('Render')], ['video', _('Video')], ['copy', _('Copy')],
++    ['enhance', _('Video enhancement')], ['busy', _('GPU utilization')],
++    ['vram.used', _('VRAM used')], ['vram.total', _('Total VRAM')], ['clock', _('GPU clock')],
++];
++const metrics = gauges.map(([name]) => ({ name: 'mmv.cockpit_gpu.' + name }));
++const known = value => typeof value === 'number' && Number.isFinite(value) && value >= 0;
++export const gpuKey = address => 'gpu-' + address.replaceAll(/[^a-zA-Z0-9-]/g, '-');
++
++export async function readGpuDevices() {
++    const file = cockpit.file('/run/cockpit-gpu/devices.json', { syntax: JSON });
++    try {
++        return Object.entries(await file.read() ?? {})
++                .filter(([address, info]) => /^[\da-f]{4}:[\da-f]{2}:[\da-f]{2}\.[0-7]$/i.test(address) &&
++                    info && ['i915', 'amdgpu'].includes(info.driver))
++                .map(([address, info], index, devices) => {
++                    const vendor = info.driver === 'i915' ? _('Intel GPU') : _('AMD GPU');
++                    return {
++                        address,
++                        ...info,
++                        column: devices.filter(([, other]) => other.driver === info.driver).length > 1
++                            ? cockpit.format(_('$0 ($1)'), vendor, address)
++                            : vendor,
++                    };
++                });
++    } catch {
++        return [];
++    } finally {
++        file.close();
++    }
++}
++
++function gpuChannel(options, onSample, onClose) {
++    const channel = cockpit.channel({ payload: 'metrics1', metrics, ...options });
++    let timestamp;
++    let instances = [];
++    let values = new Map();
++    channel.addEventListener('message', (_, payload) => {
++        const data = JSON.parse(payload);
++        if (!Array.isArray(data)) {
++            timestamp = data.timestamp;
++            instances = data.metrics.map(metric => metric.instances ?? []);
++            values = new Map();
++            return;
++        }
++        if (timestamp === undefined)
++            return;
++
++        for (const sample of data) {
++            instances.forEach((addresses, index) => {
++                addresses.forEach((address, position) => {
++                    const input = sample[index]?.[position];
++                    if (!values.has(address))
++                        values.set(address, []);
++                    if (input !== undefined && input !== null)
++                        values.get(address)[index] = input;
++                });
++            });
++            onSample(timestamp, values);
++            timestamp += options.interval;
++        }
++    });
++    if (onClose)
++        channel.addEventListener('close', onClose);
++    return channel;
++}
++
++function utilization(device, values = []) {
++    const readings = (device.driver === 'i915' ? values.slice(0, 4) : [values[4]]).filter(known);
++    return readings.length ? Math.max(...readings) : null;
++}
++
++export function loadGpuHistory(devices, timestamp, limit, interval) {
++    const history = [];
++    if (!devices.length)
++        return Promise.resolve(history);
++
++    return new Promise(resolve => {
++        const archiveLimit = limit === undefined ? undefined : Math.ceil(limit * interval / archiveInterval);
++        gpuChannel({ source: archive, timestamp, limit: archiveLimit, interval: archiveInterval }, (time, values) => {
++            if (time < timestamp || (limit && time >= timestamp + limit * interval))
++                return;
++            const sample = {};
++            for (const device of devices) {
++                const usage = utilization(device, values.get(device.address));
++                if (usage !== null)
++                    sample['use_' + gpuKey(device.address)] = usage;
++            }
++            if (Object.keys(sample).length) {
++                history.push([time, sample]);
++                // Fill the native five-second grid with the last recorded ten-second sample.
++                if (!limit || time + interval < timestamp + limit * interval)
++                    history.push([time + interval, sample]);
++            }
++        }, () => resolve(history));
++    });
++}
++
++export function CurrentGpu({ devices }) {
++    const [values, setValues] = useState(new Map());
++
++    useEffect(() => {
++        if (!devices.length)
++            return;
++        let channel;
++        const updateVisibility = () => {
++            if (cockpit.hidden) {
++                channel?.close();
++                channel = null;
++            } else if (!channel) {
++                channel = gpuChannel({ source: 'pmcd', interval: 5000 },
++                                     (_, values) => setValues(new Map(values)),
++                                     () => setValues(new Map()));
++            }
++        };
++        cockpit.addEventListener('visibilitychange', updateVisibility);
++        updateVisibility();
++        return () => {
++            cockpit.removeEventListener('visibilitychange', updateVisibility);
++            channel?.close();
++        };
++    }, [devices]);
++
++    if (!devices.length)
++        return null;
++
++    return (
++        <Card id="current-gpu-metrics">
++            <CardHeader actions={{
++                actions: <Button variant="link" isInline onClick={() => cockpit.jump('/cockpit_gpu')}>{_('GPU details')}</Button>,
++            }}>
++                <CardTitle>{_('GPU')}</CardTitle>
++            </CardHeader>
++            <CardBody className="current-gpu-devices">
++                {devices.map(device => {
++                    const readings = values.get(device.address) ?? [];
++                    const usage = utilization(device, readings);
++                    const hasVram = known(readings[5]) && known(readings[6]);
++                    return (
++                        <div key={device.address} data-gpu={device.address}>
++                            <strong>{device.name}</strong>
++                            {usage === null
++                                ? <div>{_('Utilization unavailable')}</div>
++                                : <Progress
++                                       aria-label={device.column}
++                                       className="pf-m-sm"
++                                       title={device.driver === 'i915' ? _('Busiest engine') : _('GPU utilization')}
++                                       value={Math.round(usage)}
++                                       min={0} max={100} />}
++                            {hasVram && <div>{cockpit.format(_('$0 / $1 VRAM'),
++                                                             cockpit.format_bytes(readings[5]),
++                                                             cockpit.format_bytes(readings[6]))}</div>}
++                        </div>
++                    );
++                })}
++            </CardBody>
++        </Card>
++    );
++}

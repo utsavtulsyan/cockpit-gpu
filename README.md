@@ -40,4 +40,31 @@ Run the hardware and PCP smoke tests on the target machine with `python3 tests/s
 
 For public distribution, add the project homepage to the AppStream metadata once the repository has a public URL and set the Debian maintainer contact in `packaging/control`.
 
-Code is MIT licensed. The AppStream metadata is CC0-1.0.
+The standalone app is MIT licensed. The AppStream metadata is CC0-1.0.
+
+## Optional integration with Cockpit 360 Metrics and history
+
+The standalone package works across its supported Cockpit versions. The optional
+overlay is specifically for Cockpit **360** and replaces the `metrics` web
+package through the [Cockpit package override mechanism](https://docs.cockpit-project.org/cockpit-guide/360/guide/packages.html#replacing-an-existing-package).
+It adds a native live GPU card and a history column for each detected GPU on
+`/metrics`. The standard date picker, graph visibility menu, and timeline also
+control those columns. The GPU card links to the dedicated process and device
+details page. CPU, memory, disk and network continue to use the standard sources,
+and GPU data comes from the packaged collector's separate PCP archive.
+
+With Node.js, npm, Git, curl, and GNU gettext installed, build the overlay:
+
+```sh
+./integration/build-overlay
+```
+
+On a Cockpit **360** host with `cockpit-gpu` installed, place the generated
+`cockpit_gpu_metrics360` directory in `~/.local/share/cockpit/` for the Cockpit
+login that should use it. Sign out and back in to pick up the package. To switch
+back to the stock Metrics page, move the overlay directory out of
+`~/.local/share/cockpit/`. Rebuild against the new Cockpit release before using
+the overlay after a Cockpit upgrade.
+
+The overlay patch derives from [Cockpit tag 360](https://github.com/cockpit-project/cockpit/tree/360)
+and is LGPL-2.1-or-later, as described in `integration/LGPL-2.1.txt`.
