@@ -55,7 +55,7 @@ jobs:
 
       - name: Verify install, upgrade, restart, removal, and archive retention
         run: |
-          ./baseline/packaging/build-deb baseline/dist
+          ./baseline/packaging/build-deb
           sudo ./tests/package-lifecycle baseline/dist/cockpit-gpu_*.deb dist/cockpit-gpu_*.deb
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
