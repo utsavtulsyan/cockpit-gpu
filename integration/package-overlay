@@ -16,9 +16,6 @@ test -n "$homepage"
 test -n "$version"
 test -n "$maintainer"
 
-# The exact dependency and both conflicts keep an unpacked overlay off
-# incompatible hosts. Removing the package restores Cockpit's own Metrics page.
-cockpit_version=360-1
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 trap 'exit 1' HUP INT TERM
@@ -33,11 +30,10 @@ Section: admin
 Priority: optional
 Maintainer: $maintainer
 Homepage: $homepage
-Depends: cockpit-gpu (>= $version), cockpit-system (= $cockpit_version), cockpit-bridge (= $cockpit_version)
-Conflicts: cockpit-system (<< $cockpit_version), cockpit-system (>> $cockpit_version), cockpit-bridge (<< $cockpit_version), cockpit-bridge (>> $cockpit_version)
-Description: Optional GPU history overlay for Cockpit 360-1
- Adds GPU history to the built-in Cockpit Metrics page on the exact
- Ubuntu Cockpit version used to build this overlay.
+Depends: cockpit-gpu (>= $version), cockpit-system, cockpit-bridge
+Description: Optional GPU history overlay for Cockpit
+ Adds GPU history to the built-in Cockpit Metrics page. Built from
+ Cockpit 360 and available on Cockpit 360 and later.
 CONTROL
 
 for file in "$overlay"/*; do

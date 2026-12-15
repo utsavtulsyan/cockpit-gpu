@@ -2,7 +2,7 @@
 
 Cockpit GPU Metrics adds a **GPU Metrics** page under **System**. It shows live utilization, VRAM and clock information where available, PCP history, and processes with GPU devices open. History is collected while the browser is closed.
 
-This preview targets Ubuntu 26.04 on amd64 with Cockpit 360 or later and PCP. The collector discovers PCI GPUs using the Intel `i915` and AMD `amdgpu` kernel drivers. NVIDIA, Intel Xe, and the legacy `radeon` driver are outside this release's support.
+This preview targets Ubuntu 26.04 on amd64 with PCP. The standalone app was developed with Cockpit 360. You can install the standalone app with other Cockpit versions and report compatibility issues on GitHub. The collector discovers PCI GPUs using the Intel `i915` and AMD `amdgpu` kernel drivers. NVIDIA, Intel Xe, and the legacy `radeon` driver are outside this release's support.
 
 ## Build and install
 
@@ -10,7 +10,7 @@ On an amd64 Ubuntu system with `dpkg-deb`:
 
 ```sh
 ./packaging/build-deb
-sudo apt install ./dist/cockpit-gpu_0.1.0~preview6-1_amd64.deb
+sudo apt install ./dist/cockpit-gpu_0.1.0~preview7-1_amd64.deb
 ```
 
 Sign out of Cockpit and sign in again, then select **System → GPU Metrics**. The app records every 10 seconds, starting at installation. Use the history selector to choose a range between 5 minutes and 24 hours. Click a chart or use the history slider to inspect an individual reading.
@@ -44,7 +44,7 @@ The current package uses **System → GPU Metrics** and records history in the d
 
 ## Feedback
 
-Share bugs and feature requests in [GitHub Issues](https://github.com/utsavtulsyan/cockpit-gpu/issues). For bugs, include the Cockpit version, GPU driver, and steps to reproduce.
+Share bugs and feature requests in [GitHub Issues](https://github.com/utsavtulsyan/cockpit-gpu/issues). For bugs, include the output of `cockpit-bridge --version`, whether the issue affects **GPU Metrics** or the optional **Metrics** overlay, the GPU driver, and steps to reproduce.
 
 ## Development and releases
 
@@ -55,12 +55,15 @@ in a disposable Ubuntu 26.04 amd64 VM with systemd. To check boot startup,
 install the new package again, reboot the VM, and run
 `sudo tests/package-lifecycle --verify-after-reboot`.
 
+The standalone page uses Cockpit's [package manifest and browser APIs](https://docs.cockpit-project.org/cockpit-guide/360/guide/packages.html).
+It opens the [`metrics1` channel](https://github.com/cockpit-project/cockpit/blob/360/doc/protocol.md#payload-metrics1)
+to read the dedicated GPU PCP archive directly.
+
 The standalone app is MIT licensed. The AppStream metadata is CC0-1.0.
 
-## Optional integration with Cockpit 360 Metrics and history
+## Optional integration with Cockpit Metrics and history
 
-The standalone package works across its supported Cockpit versions. The optional
-overlay is specifically for Cockpit **360** and replaces the `metrics` web
+The optional overlay is built from Cockpit **360** and replaces the `metrics` web
 package through the [Cockpit package override mechanism](https://docs.cockpit-project.org/cockpit-guide/360/guide/packages.html#replacing-an-existing-package).
 It adds a compact native GPU card, grouped service links, and a single busiest-GPU history column on
 `/metrics`. The standard date picker, graph visibility menu, and timeline also
@@ -74,12 +77,15 @@ curl, GNU gettext, and `dpkg-deb` installed:
 ```sh
 ./integration/build-overlay
 ./integration/package-overlay
-sudo apt install ./dist/cockpit-gpu-metrics360_0.1.0~preview6-1_all.deb
+sudo apt install ./dist/cockpit-gpu-metrics360_0.1.0~preview7-1_all.deb
 ```
 
-The companion package requires the exact Ubuntu `cockpit-system` and
-`cockpit-bridge` version `360-1`. Remove `cockpit-gpu-metrics360` to restore
-the stock Metrics page and before upgrading to a different Cockpit version.
+The companion package installs with any version of `cockpit-system` and
+`cockpit-bridge`. Cockpit activates the overlay on version 360 or later.
+On older versions, the stock Metrics page remains active. On newer versions,
+the overlay still uses the Cockpit 360 Metrics frontend. If it misbehaves,
+remove `cockpit-gpu-metrics360` to restore the stock page and report the issue
+in [GitHub Issues](https://github.com/utsavtulsyan/cockpit-gpu/issues).
 If you previously installed the experimental overlay manually, move
 `~/.local/share/cockpit/cockpit_gpu_metrics360` outside Cockpit's search path
 before using the companion package. Sign out and back in after changing it.
