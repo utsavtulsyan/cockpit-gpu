@@ -1,3 +1,11 @@
+cockpit-gpu (0.1.0~preview9-1) unstable; urgency=medium
+
+  * Add NVIDIA metrics and compute client discovery via nvidia-smi.
+  * Build architecture-independent Debian and RPM packages.
+  * Support Intel PMU lookup on ARM64 and RISC-V 64.
+
+ -- cockpit-gpu contributors <cockpit-gpu@users.noreply.github.com>  Tue, 15 Dec 2026 16:30:00 +0000
+
 cockpit-gpu (0.1.0~preview8-1) unstable; urgency=medium
 
   * Require an explicit administrator opt-in for the experimental Metrics overlay.

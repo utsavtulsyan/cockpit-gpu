@@ -1,7 +1,10 @@
 #!/usr/bin/python3
 """Publish per-GPU PCP metrics and current DRM clients."""
 
-from collections import Counter
+from __future__ import annotations
+
+from collections import Counter, defaultdict
+import csv
 import ctypes
 from dataclasses import dataclass
 import grp
@@ -23,9 +26,11 @@ from pcp import mmv, pmapi
 INTERVAL = 10
 RUNTIME = Path("/run/cockpit-gpu")
 DRM = Path("/sys/class/drm")
+PCI_DEVICES = Path("/sys/bus/pci/devices")
 PMU = Path("/sys/bus/event_source/devices")
+PERF_EVENT_OPEN = {"x86_64": 298, "aarch64": 241, "riscv64": 241}
 PCI_ADDRESS = re.compile(r"([0-9a-f]{4}):([0-9a-f]{2}):([0-9a-f]{2})\.([0-7])")
-DRIVERS = {"i915", "amdgpu"}
+DRIVERS = {"i915", "amdgpu", "nvidia"}
 ENGINES = ("rcs0", "vcs0", "bcs0", "vecs0")
 METRICS = (
     "render", "video", "copy", "enhance",
@@ -81,7 +86,7 @@ def product_info(address):
     return model, compact_label(model, fields.get("Vendor", ""))
 
 
-def discover(drm=DRM):
+def discover(drm=DRM, pci_devices=PCI_DEVICES):
     devices = {}
     for card in sorted(drm.glob("card[0-9]*")):
         if not re.fullmatch(r"card\d+", card.name):
@@ -103,11 +108,24 @@ def discover(drm=DRM):
             continue
         name, label = product_info(pci.name)
         devices[pci.name] = GPU(pci.name, pci, driver, name, label, tuple(nodes))
+    # Headless NVIDIA drivers can expose GPUs without registering DRM cards.
+    for pci in sorted(pci_devices.glob("*")):
+        if pci.name in devices or not PCI_ADDRESS.fullmatch(pci.name):
+            continue
+        try:
+            if (pci / "driver").resolve(strict=True).name != "nvidia":
+                continue
+            if not (pci / "class").read_text().startswith(("0x03", "0x12")):
+                continue
+        except OSError:
+            continue
+        name, label = product_info(pci.name)
+        devices[pci.name] = GPU(pci.name, pci, "nvidia", name, label, ())
     return list(devices.values())
 
 
 class IntelCounters:
-    """Sample the i915 engine PMU on x86-64."""
+    """Sample the i915 engine PMU on supported Linux architectures."""
 
     def __init__(self, device, integrated, pmu_root=PMU):
         self.fds = {}
@@ -116,20 +134,27 @@ class IntelCounters:
         pmu = pmu_root / ("i915_" + device.address.replace(":", "_"))
         if not pmu.exists() and device.address == integrated:
             pmu = pmu_root / "i915"
-        libc = ctypes.CDLL(None, use_errno=True)
         try:
             pmu_type = int((pmu / "type").read_text())
             cpu = int(re.split(r"[,\-]", (pmu / "cpumask").read_text().strip(), maxsplit=1)[0])
         except (OSError, ValueError):
             return
+        machine = os.uname().machine
+        syscall_number = PERF_EVENT_OPEN.get(machine)
+        if syscall_number is None:
+            print(f"{device.address} i915 engine counters are unavailable on {machine}", flush=True)
+            return
+        libc = ctypes.CDLL(None, use_errno=True)
+        libc.syscall.argtypes = [ctypes.c_long]
+        libc.syscall.restype = ctypes.c_long
         for engine in ENGINES:
             try:
                 event = (pmu / "events" / f"{engine}-busy").read_text().strip()
                 config = int(event.removeprefix("config="), 0)
-                # perf_event_attr v0, x86-64 perf_event_open, PERF_FLAG_FD_CLOEXEC.
+                # perf_event_attr v0 and PERF_FLAG_FD_CLOEXEC.
                 attr = ctypes.create_string_buffer(64)
                 struct.pack_into("=IIQ", attr, 0, pmu_type, len(attr), config)
-                fd = libc.syscall(298, ctypes.byref(attr), -1, cpu, -1, 8)
+                fd = libc.syscall(syscall_number, ctypes.byref(attr), -1, cpu, -1, 8)
                 if fd < 0:
                     raise OSError(ctypes.get_errno(), os.strerror(ctypes.get_errno()))
                 self.fds[engine] = fd
@@ -200,6 +225,52 @@ def amd_sample(device, use_radeontop):
     }
 
 
+def nvidia_query(option):
+    try:
+        result = subprocess.run(
+            ["/usr/bin/nvidia-smi", option, "--format=csv,noheader,nounits"],
+            env={"LC_ALL": "C"}, check=True, capture_output=True, text=True, timeout=3,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ()
+    return csv.reader(result.stdout.splitlines(), skipinitialspace=True)
+
+
+def nvidia_value(raw, scale=1):
+    try:
+        return int(raw) * scale
+    except ValueError:
+        return UNAVAILABLE
+
+
+def nvidia_sample(addresses):
+    readings = {}
+    by_uuid = {}
+    for row in nvidia_query("--query-gpu=pci.bus_id,uuid,utilization.gpu,memory.used,memory.total,clocks.current.graphics"):
+        if len(row) != 6:
+            continue
+        bus, uuid, busy, used, total, clock = row
+        # nvidia-smi pads its PCI domains to eight hexadecimal digits.
+        address = bus.strip().lower()
+        if len(address) == 16:
+            address = address.removeprefix("0000")
+        if address not in addresses:
+            continue
+        by_uuid[uuid.strip()] = address
+        readings[address] = {
+            "busy": nvidia_value(busy),
+            "vram.used": nvidia_value(used, 1024 ** 2),
+            "vram.total": nvidia_value(total, 1024 ** 2),
+            "clock": nvidia_value(clock),
+        }
+    processes = defaultdict(set)
+    if by_uuid:
+        for row in nvidia_query("--query-compute-apps=gpu_uuid,pid"):
+            if len(row) == 2 and row[0].strip() in by_uuid and row[1].strip().isdecimal():
+                processes[int(row[1])].add(by_uuid[row[0].strip()])
+    return readings, processes
+
+
 # Use libsystemd to resolve cgroup membership, including escaped unit names.
 SYSTEMD = ctypes.CDLL("libsystemd.so.0")
 LIBC = ctypes.CDLL(None)
@@ -236,15 +307,21 @@ def process_service(pid):
     return None
 
 
-def clients(nodes, previous, proc=Path("/proc")):
+def clients(nodes, previous, proc=Path("/proc"), reported=None):
+    reported = reported or {}
     current = {}
     rows = []
     for process in proc.iterdir():
         if not process.name.isdecimal():
             continue
-        usage = {}
+        pid = int(process.name)
+        usage = {gpu: {} for gpu in reported.get(pid, ())}
         try:
-            for fd in (process / "fd").iterdir():
+            descriptors = list((process / "fd").iterdir()) if nodes else ()
+        except OSError:
+            descriptors = ()
+        try:
+            for fd in descriptors:
                 try:
                     target = fd.stat()
                     gpu = nodes.get(target.st_rdev) if stat.S_ISCHR(target.st_mode) else None
@@ -269,7 +346,6 @@ def clients(nodes, previous, proc=Path("/proc")):
             user = pwd.getpwuid(uid).pw_name
         except KeyError:
             user = str(uid)
-        pid = int(process.name)
         service = process_service(pid)
         for gpu, engines in usage.items():
             key = (process.name, start, gpu)
@@ -334,22 +410,29 @@ def main(runtime=RUNTIME):
                        and device.address[5:7] == "00"), None)
     intel = {device.address: IntelCounters(device, integrated) for device in devices if device.driver == "i915"}
     amd_buses = Counter(device.address[5:7] for device in devices if device.driver == "amdgpu")
+    nvidia_addresses = {device.address for device in devices if device.driver == "nvidia"}
     nodes = {node: device.address for device in devices for node in device.nodes}
-    admin_group = grp.getgrnam("adm").gr_gid
+    try:
+        admin_group = grp.getgrnam("adm").gr_gid
+    except KeyError:
+        admin_group = 0
     previous = {}
     try:
         while True:
             started = time.monotonic()
+            nvidia, reported = nvidia_sample(nvidia_addresses) if nvidia_addresses else ({}, {})
             for device in devices:
                 if device.driver == "i915":
                     reading = intel[device.address].sample()
+                elif device.driver == "nvidia":
+                    reading = nvidia.get(device.address, {})
                 else:
                     bus = device.address[5:7]
                     reading = amd_sample(device, device.address.startswith("0000:") and bus != "00" and amd_buses[bus] == 1)
                 for name, address in mappings[device.address].items():
                     number = reading.get(name, UNAVAILABLE)
                     values.set(address, number if math.isfinite(number) else UNAVAILABLE)
-            rows, previous = clients(nodes, previous) if nodes else ([], {})
+            rows, previous = clients(nodes, previous, reported=reported) if nodes or reported else ([], {})
             snapshot(runtime / "clients.json", {"at": time.time(), "clients": rows}, 0o640, admin_group)
             time.sleep(max(0, started + INTERVAL - time.monotonic()))
     finally:

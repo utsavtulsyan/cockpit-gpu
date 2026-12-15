@@ -310,7 +310,7 @@
 +    try {
 +        const devices = Object.entries(await file.read() ?? {})
 +                .filter(([address, info]) => /^[\da-f]{4}:[\da-f]{2}:[\da-f]{2}\.[0-7]$/i.test(address) &&
-+                    info && ['i915', 'amdgpu'].includes(info.driver))
++                    info && ['i915', 'amdgpu', 'nvidia'].includes(info.driver))
 +                .map(([address, info]) => ({ address, ...info, label: info.label || address }));
 +        const counts = new Map();
 +        for (const device of devices)

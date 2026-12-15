@@ -3,7 +3,9 @@ set -eu
 
 control=/usr/share/cockpit-gpu/logger.control
 entry=/etc/pcp/pmlogger/control.d/cockpit-gpu
-check=/usr/lib/pcp/bin/pmlogger_check
+# PCP installs its administration tools under different prefixes on Linux.
+. /etc/pcp.conf
+check="$PCP_BINADM_DIR/pmlogger_check"
 
 case "$1" in
     start)
@@ -16,6 +18,7 @@ case "$1" in
             fi
             sleep 1
         done
+        install -d -o pcp -g pcp -m 0755 "$PCP_ARCHIVE_DIR/cockpit-gpu"
         ln -sfn "$control" "$entry"
         exec "$check" -c "$control" -p -q
         ;;
@@ -23,7 +26,7 @@ case "$1" in
         if [ "$(readlink "$entry" || :)" = "$control" ]; then
             rm "$entry"
         fi
-        if [ -f "$control" ]; then
+        if [ -f "$control" ] && [ -x "$check" ]; then
             exec "$check" -c "$control" -p -q -s
         fi
         ;;

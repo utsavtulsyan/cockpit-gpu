@@ -12,7 +12,7 @@ import time
 from unittest.mock import Mock, patch
 
 import cpmapi
-from pcp import pmi
+from pcp import pmapi, pmi
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "collector"))
 import collect
@@ -46,7 +46,7 @@ def check_mmv(scratch, devices):
     values, mappings = collect.publish(devices)
     try:
         dump = subprocess.check_output(
-            ["/usr/lib/pcp/pmdas/mmv/mmvdump", str(scratch / "mmv/cockpit_gpu")], text=True,
+            [str(Path(pmapi.pmContext.pmGetConfig("PCP_PMDASADM_DIR")) / "mmv/mmvdump"), str(scratch / "mmv/cockpit_gpu")], text=True,
         )
         for device in devices:
             assert mappings[device.address], device.address
@@ -122,13 +122,55 @@ def check_discrete_intel_pmu(scratch):
     (pmu / "cpumask").write_text("2")
     (pmu / "events/rcs0-busy").write_text("config=0x1")
     device = collect.GPU("0000:03:00.0", scratch, "i915", None, None, ())
-    libc = Mock()
-    libc.syscall.return_value = 9
-    with patch.object(collect.ctypes, "CDLL", return_value=libc):
-        counters = collect.IntelCounters(device, None, pmu_root=scratch)
-    assert counters.fds == {"rcs0": 9}, counters.fds
-    assert libc.syscall.call_args.args[3] == 2
-    print("Discrete i915 PMU lookup preserves the PCI function separator.")
+    for architecture, syscall in (("x86_64", 298), ("aarch64", 241), ("riscv64", 241)):
+        libc = Mock()
+        libc.syscall.return_value = 9
+        with patch.object(collect.ctypes, "CDLL", return_value=libc), \
+             patch.object(collect.os, "uname", return_value=Mock(machine=architecture)):
+            counters = collect.IntelCounters(device, None, pmu_root=scratch)
+        assert counters.fds == {"rcs0": 9}, counters.fds
+        assert libc.syscall.call_args.args[0] == syscall
+        assert libc.syscall.call_args.args[3] == 2
+    with patch.object(collect.ctypes, "CDLL") as load, \
+         patch.object(collect.os, "uname", return_value=Mock(machine="unknown")):
+        assert collect.IntelCounters(device, None, pmu_root=scratch).fds == {}
+        load.assert_not_called()
+    print("Discrete i915 PMU addressing and architecture-specific syscall selection passed.")
+
+
+def check_nvidia(scratch):
+    pci = scratch / "pci/0000:03:00.0"
+    pci.mkdir(parents=True)
+    driver = scratch / "drivers/nvidia"
+    driver.mkdir(parents=True)
+    (pci / "driver").symlink_to(driver)
+    (pci / "class").write_text("0x030200")
+    with patch.object(collect, "product_info", return_value=("GeForce", "NVIDIA GeForce")):
+        found = collect.discover(scratch / "drm", pci.parent)
+    assert found == [collect.GPU(pci.name, pci, "nvidia", "GeForce", "NVIDIA GeForce", ())]
+
+    gpu_rows = [
+        ["00000000:03:00.0", "GPU-one", "25", "128", "2048", "N/A"],
+        ["00000001:04:00.0", "GPU-two", "12", "N/A", "8192", "1020"],
+        ["00000000:09:00.0", "GPU-other", "99", "19", "1024", "400"],
+    ]
+    process_rows = [["GPU-one", "31"], ["GPU-two", "31"], ["GPU-one", "31"], ["GPU-other", "51"]]
+    with patch.object(collect, "nvidia_query", side_effect=[gpu_rows, process_rows]):
+        readings, processes = collect.nvidia_sample({pci.name, "0001:04:00.0"})
+    assert readings == {
+        pci.name: {"busy": 25, "vram.used": 128 * 1024**2, "vram.total": 2048 * 1024**2, "clock": -1},
+        "0001:04:00.0": {"busy": 12, "vram.used": -1, "vram.total": 8192 * 1024**2, "clock": 1020},
+    }
+    assert processes == {31: {pci.name, "0001:04:00.0"}}
+    proc = scratch / "proc/31"
+    proc.mkdir(parents=True)
+    (proc / "comm").write_text("compute-worker")
+    (proc / "stat").write_text("31 (compute-worker) " + " ".join(["S"] + ["0"] * 19))
+    with patch.object(collect, "process_service", return_value=None):
+        rows, _ = collect.clients({}, {}, proc=proc.parent, reported=processes)
+    assert {row["gpu"] for row in rows} == processes[31]
+    assert all(row["name"] == "compute-worker" and row["active"] is None for row in rows)
+    print("Headless NVIDIA discovery, metric parsing, and compute client mapping passed.")
 
 
 def main():
@@ -136,6 +178,7 @@ def main():
     devices = check_discovery()
     with tempfile.TemporaryDirectory() as scratch:
         check_discrete_intel_pmu(Path(scratch))
+        check_nvidia(Path(scratch))
         check_mmv(Path(scratch), devices)
         check_archive(Path(scratch))
 
