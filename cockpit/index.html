@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GPU Metrics</title>
+  <link rel="stylesheet" href="graphics.css">
+  <script src="../base1/cockpit.js"></script>
+  <script src="graphics.js" defer></script>
+</head>
+<body>
+<main>
+  <header>
+    <h1>GPU Metrics</h1>
+    <label>History
+      <select id="range">
+        <option value="5">Last 5 minutes</option>
+        <option value="15" selected>Last 15 minutes</option>
+        <option value="30">Last 30 minutes</option>
+        <option value="60">Last hour</option>
+        <option value="180">Last 3 hours</option>
+        <option value="360">Last 6 hours</option>
+        <option value="720">Last 12 hours</option>
+        <option value="1440">Last 24 hours</option>
+      </select>
+    </label>
+  </header>
+  <p id="status" role="status">Loading GPU metrics…</p>
+  <div class="sample-control">
+    <label for="sample">Inspect history</label>
+    <input id="sample" type="range" min="0" max="0" value="0" disabled>
+    <output id="sample-time" for="sample">Waiting for recorded samples</output>
+  </div>
+  <div class="cards" id="devices"></div>
+  <template id="device-template">
+    <section>
+      <h2></h2>
+      <p class="device-address"></p>
+      <dl></dl>
+      <canvas role="img"></canvas>
+      <p class="sample-reading"></p>
+    </section>
+  </template>
+  <section aria-labelledby="client-title">
+    <h2 id="client-title">GPU processes</h2>
+    <p id="client-status" role="status"></p>
+    <div class="table-scroll">
+      <table>
+        <thead><tr><th scope="col">GPU</th><th scope="col">Process</th><th scope="col">User</th><th scope="col">PID</th><th scope="col">Activity</th></tr></thead>
+        <tbody id="clients"></tbody>
+      </table>
+    </div>
+  </section>
+</main>
+</body>
+</html>

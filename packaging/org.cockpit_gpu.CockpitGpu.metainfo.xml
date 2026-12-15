@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="addon">
+  <id>org.cockpit_gpu.CockpitGpu</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <developer id="org.cockpit_gpu">
+    <name>cockpit-gpu contributors</name>
+  </developer>
+  <name>GPU Metrics</name>
+  <summary>Monitor GPU activity and history in Cockpit</summary>
+  <description>
+    <p>View Intel and AMD GPU utilization, historical samples, and processes with GPU devices open. Performance Co-Pilot records history while Cockpit is closed.</p>
+  </description>
+  <extends>org.cockpit_project.cockpit</extends>
+  <launchable type="cockpit-manifest">cockpit_gpu</launchable>
+</component>

@@ -1,0 +1,12 @@
+{
+  "requires": {"cockpit": "360"},
+  "version": "0.1.0",
+  "menu": {
+    "index": {
+      "label": "GPU Metrics",
+      "path": "index.html",
+      "order": 45,
+      "keywords": [{"matches": ["gpu", "graphics", "performance", "history"]}]
+    }
+  }
+}

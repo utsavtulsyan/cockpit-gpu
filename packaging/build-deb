@@ -1,0 +1,45 @@
+#!/bin/sh
+set -eu
+umask 022
+cd "$(dirname "$0")/.."
+export LC_ALL=C
+
+output=${1:-dist}
+mkdir -p "$output"
+output=$(cd "$output" && pwd)
+stage=$(mktemp -d)
+chmod 0755 "$stage"
+trap 'rm -rf "$stage"' EXIT
+trap 'exit 1' HUP INT TERM
+
+install -d "$stage/DEBIAN" "$stage/usr/share/cockpit/cockpit_gpu" \
+    "$stage/usr/libexec/cockpit-gpu" "$stage/usr/lib/systemd/system" \
+    "$stage/etc/pcp/pmlogger" "$stage/usr/share/metainfo" \
+    "$stage/usr/share/doc/cockpit-gpu" "$stage/usr/share/cockpit-gpu"
+install -m 0644 packaging/control "$stage/DEBIAN/control"
+for script in postinst prerm postrm; do
+    install -m 0755 "packaging/$script" "$stage/DEBIAN/$script"
+done
+printf '%s\n' /etc/pcp/pmlogger/config.cockpit-gpu >"$stage/DEBIAN/conffiles"
+
+install -m 0644 cockpit/manifest.json cockpit/index.html cockpit/graphics.js cockpit/graphics.css \
+    "$stage/usr/share/cockpit/cockpit_gpu/"
+install -m 0644 collector/collect.py "$stage/usr/libexec/cockpit-gpu/"
+install -m 0755 packaging/archive "$stage/usr/libexec/cockpit-gpu/archive"
+install -m 0644 packaging/cockpit-gpu.service packaging/cockpit-gpu-archive.service "$stage/usr/lib/systemd/system/"
+install -m 0644 packaging/logger.conf "$stage/etc/pcp/pmlogger/config.cockpit-gpu"
+install -m 0644 packaging/logger.control "$stage/usr/share/cockpit-gpu/logger.control"
+install -m 0644 packaging/org.cockpit_gpu.CockpitGpu.metainfo.xml "$stage/usr/share/metainfo/"
+install -m 0644 LICENSE "$stage/usr/share/doc/cockpit-gpu/copyright"
+install -m 0644 README.md "$stage/usr/share/doc/cockpit-gpu/"
+gzip -n -9 -c packaging/changelog >"$stage/usr/share/doc/cockpit-gpu/changelog.Debian.gz"
+size=$(du -sk "$stage/usr" "$stage/etc" | awk '{ total += $1 } END { print total }')
+printf 'Installed-Size: %s\n' "$size" >>"$stage/DEBIAN/control"
+(
+    cd "$stage"
+    find etc usr -type f -print | sort | xargs md5sum >DEBIAN/md5sums
+)
+
+version=$(sed -n 's/^Version: //p' packaging/control)
+architecture=$(sed -n 's/^Architecture: //p' packaging/control)
+dpkg-deb -Zxz --root-owner-group --build "$stage" "$output/cockpit-gpu_${version}_${architecture}.deb"

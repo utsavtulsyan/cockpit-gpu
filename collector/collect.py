@@ -1,0 +1,300 @@
+#!/usr/bin/python3
+"""Publish per-GPU PCP metrics and current DRM clients."""
+
+from collections import Counter
+import ctypes
+from dataclasses import dataclass
+import grp
+import json
+import math
+import os
+from pathlib import Path
+import pwd
+import re
+import shlex
+import stat
+import struct
+import subprocess
+import time
+
+import cmmv
+from pcp import mmv, pmapi
+
+
+INTERVAL = 10
+RUNTIME = Path("/run/cockpit-gpu")
+DRM = Path("/sys/class/drm")
+PMU = Path("/sys/bus/event_source/devices")
+PCI_ADDRESS = re.compile(r"([0-9a-f]{4}):([0-9a-f]{2}):([0-9a-f]{2})\.([0-7])")
+DRIVERS = {"i915": "Intel", "amdgpu": "AMD"}
+ENGINES = ("rcs0", "vcs0", "bcs0", "vecs0")
+METRICS = (
+    "render", "video", "copy", "enhance",
+    "busy", "vram.used", "vram.total", "clock",
+)
+UNAVAILABLE = -1
+
+
+@dataclass(frozen=True)
+class GPU:
+    address: str
+    pci: Path
+    driver: str
+    name: str
+    nodes: tuple
+
+    @property
+    def instance(self):
+        domain, bus, device, function = (int(part, 16) for part in PCI_ADDRESS.fullmatch(self.address).groups())
+        return ctypes.c_int32(domain << 16 | bus << 8 | device << 3 | function).value
+
+
+def product_name(address, fallback):
+    try:
+        result = subprocess.run(
+            ["/usr/bin/lspci", "-D", "-mm", "-s", address],
+            check=True, capture_output=True, text=True, timeout=2,
+        )
+        fields = shlex.split(result.stdout)
+        if len(fields) >= 4:
+            return fields[2] + " " + fields[3]
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    return fallback
+
+
+def discover(drm=DRM):
+    devices = {}
+    for card in sorted(drm.glob("card[0-9]*")):
+        if not re.fullmatch(r"card\d+", card.name):
+            continue
+        try:
+            pci = (card / "device").resolve(strict=True)
+            driver = (pci / "driver").resolve(strict=True).name
+            if driver not in DRIVERS or not PCI_ADDRESS.fullmatch(pci.name):
+                continue
+            nodes = []
+            for node in (pci / "drm").iterdir():
+                if re.fullmatch(r"card\d+|renderD\d+", node.name):
+                    try:
+                        major, minor = (int(value) for value in (node / "dev").read_text().strip().split(":"))
+                        nodes.append(os.makedev(major, minor))
+                    except (OSError, ValueError):
+                        continue
+        except OSError:
+            continue
+        devices[pci.name] = GPU(pci.name, pci, driver, product_name(pci.name, DRIVERS[driver]), tuple(nodes))
+    return list(devices.values())
+
+
+class IntelCounters:
+    """Sample the i915 engine PMU on x86-64."""
+
+    def __init__(self, device, integrated, pmu_root=PMU):
+        self.fds = {}
+        self.previous = {}
+        self.timestamp = None
+        pmu = pmu_root / ("i915_" + device.address.replace(":", "_").replace(".", "_"))
+        if not pmu.exists() and device.address == integrated:
+            pmu = pmu_root / "i915"
+        libc = ctypes.CDLL(None, use_errno=True)
+        try:
+            pmu_type = int((pmu / "type").read_text())
+            cpu = int(re.split(r"[,\-]", (pmu / "cpumask").read_text().strip(), maxsplit=1)[0])
+        except (OSError, ValueError):
+            return
+        for engine in ENGINES:
+            try:
+                event = (pmu / "events" / f"{engine}-busy").read_text().strip()
+                config = int(event.removeprefix("config="), 0)
+                # perf_event_attr v0, x86-64 perf_event_open, PERF_FLAG_FD_CLOEXEC.
+                attr = ctypes.create_string_buffer(64)
+                struct.pack_into("=IIQ", attr, 0, pmu_type, len(attr), config)
+                fd = libc.syscall(298, ctypes.byref(attr), -1, cpu, -1, 8)
+                if fd < 0:
+                    raise OSError(ctypes.get_errno(), os.strerror(ctypes.get_errno()))
+                self.fds[engine] = fd
+            except FileNotFoundError:
+                continue
+            except (OSError, ValueError) as error:
+                print(f"{device.address} i915 {engine}: {error}", flush=True)
+
+    def sample(self):
+        now = time.monotonic_ns()
+        current = {}
+        for engine, fd in self.fds.items():
+            try:
+                current[engine] = struct.unpack("=Q", os.read(fd, 8))[0]
+            except (OSError, struct.error):
+                continue
+        values = {}
+        for name, engine in zip(METRICS, ENGINES):
+            busy = current.get(engine)
+            previous = self.previous.get(engine)
+            if busy is not None and previous is not None and busy >= previous:
+                values[name] = min(100, 100 * (busy - previous) / (now - self.timestamp))
+        self.timestamp, self.previous = now, current
+        return values
+
+
+def read_number(path):
+    try:
+        return int(path.read_text())
+    except (OSError, ValueError):
+        return UNAVAILABLE
+
+
+def amd_sample(device, use_radeontop):
+    pci = device.pci
+    try:
+        power = (pci / "power/runtime_status").read_text().strip()
+        if power in ("suspended", "suspending", "resuming"):
+            return {}
+    except OSError:
+        pass
+    busy = read_number(pci / "gpu_busy_percent")
+    clock = UNAVAILABLE
+    try:
+        current = re.search(r"(\d+)\s*MHz\s*\*", (pci / "pp_dpm_sclk").read_text(), re.I)
+        if current:
+            clock = int(current[1])
+    except OSError:
+        pass
+    if busy == UNAVAILABLE and use_radeontop:
+        bus = device.address[5:7]
+        try:
+            result = subprocess.run(
+                ["/usr/bin/radeontop", "-b", bus, "-d", "-", "-i", "1", "-t", "20", "-l", "1"],
+                env={"LC_ALL": "C"}, check=True, capture_output=True, text=True, timeout=3,
+            )
+            load = re.search(r": bus " + bus + r", gpu (\d+(?:\.\d+)?)%", result.stdout, re.I)
+            frequency = re.search(r", sclk [\d.]+% (\d+(?:\.\d+)?)ghz", result.stdout)
+            if load:
+                busy = float(load[1])
+            if frequency:
+                clock = round(float(frequency[1]) * 1000)
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return {
+        "busy": busy, "vram.used": read_number(pci / "mem_info_vram_used"),
+        "vram.total": read_number(pci / "mem_info_vram_total"), "clock": clock,
+    }
+
+
+def clients(nodes, previous, proc=Path("/proc")):
+    current = {}
+    rows = []
+    for process in proc.iterdir():
+        if not process.name.isdecimal():
+            continue
+        usage = {}
+        try:
+            for fd in (process / "fd").iterdir():
+                try:
+                    target = fd.stat()
+                    gpu = nodes.get(target.st_rdev) if stat.S_ISCHR(target.st_mode) else None
+                    if gpu is None:
+                        continue
+                    engines = usage.setdefault(gpu, {})
+                    info = (process / "fdinfo" / fd.name).read_text()
+                    client = re.search(r"^drm-client-id:\s+(\d+)", info, re.M)
+                    if client:
+                        for name, ns in re.findall(r"^drm-engine-([\w-]+):\s+(\d+) ns", info, re.M):
+                            engines[(client[1], name)] = int(ns)
+                except OSError:
+                    continue
+            if not usage:
+                continue
+            name = (process / "comm").read_text(errors="replace").strip()
+            start = (process / "stat").read_text(errors="replace").rsplit(")", 1)[1].split()[19]
+            uid = process.stat().st_uid
+        except (OSError, IndexError):
+            continue
+        try:
+            user = pwd.getpwuid(uid).pw_name
+        except KeyError:
+            user = str(uid)
+        for gpu, engines in usage.items():
+            key = (process.name, start, gpu)
+            old = previous.get(key, {})
+            deltas = [value - old[engine] for engine, value in engines.items()
+                      if engine in old and value >= old[engine]]
+            active = any(deltas) if deltas else None
+            rows.append({"gpu": gpu, "pid": int(process.name), "user": user,
+                         "name": name, "active": active})
+            current[key] = engines
+    return sorted(rows, key=lambda row: (row["active"] is not True, row["pid"])), current
+
+
+def snapshot(path, content, mode, gid=-1):
+    temporary = path.with_suffix(".tmp")
+    descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(descriptor, "w") as output:
+        os.fchmod(output.fileno(), 0o600)
+        json.dump(content, output)
+        if gid != -1:
+            os.fchown(output.fileno(), -1, gid)
+        os.fchmod(output.fileno(), mode)
+    temporary.replace(path)
+
+
+def publish(devices):
+    domain = mmv.mmv_indom(1, "GPU PCI addresses")
+    domain.set_instances([mmv.mmv_instance(device.instance, device.address) for device in devices])
+    values = mmv.MemoryMappedValues("cockpit_gpu", cluster=0, flags=cmmv.MMV_FLAG_PROCESS)
+    values.add_indom(domain)
+    values.add_metrics([
+        mmv.mmv_metric(name, item, cmmv.MMV_TYPE_DOUBLE, cmmv.MMV_SEM_INSTANT,
+                       pmapi.pmUnits(), indom=1, shorttext=name)
+        for item, name in enumerate(METRICS, start=1)
+    ])
+    values.add_metric(mmv.mmv_metric("device_count", 0, cmmv.MMV_TYPE_U32, cmmv.MMV_SEM_INSTANT,
+                                     pmapi.pmUnits(), shorttext="Detected GPUs"))
+    values.start()
+    count = values.lookup_mapping("device_count", None)
+    mappings = {
+        device.address: {name: values.lookup_mapping(name, device.address) for name in METRICS}
+        for device in devices
+    }
+    if not count or any(not all(mapping.values()) for mapping in mappings.values()):
+        raise RuntimeError("Unable to initialize the PCP MMV metrics")
+    for mapping in mappings.values():
+        for address in mapping.values():
+            values.set(address, UNAVAILABLE)
+    values.set(count, len(devices))
+    return values, mappings
+
+
+def main(runtime=RUNTIME):
+    devices = discover()
+    snapshot(runtime / "devices.json",
+             {device.address: {"name": device.name, "driver": device.driver} for device in devices}, 0o644)
+    values, mappings = publish(devices)
+    integrated = next((device.address for device in devices if device.driver == "i915"
+                       and device.address[5:7] == "00"), None)
+    intel = {device.address: IntelCounters(device, integrated) for device in devices if device.driver == "i915"}
+    amd_buses = Counter(device.address[5:7] for device in devices if device.driver == "amdgpu")
+    nodes = {node: device.address for device in devices for node in device.nodes}
+    admin_group = grp.getgrnam("adm").gr_gid
+    previous = {}
+    try:
+        while True:
+            started = time.monotonic()
+            for device in devices:
+                if device.driver == "i915":
+                    reading = intel[device.address].sample()
+                else:
+                    bus = device.address[5:7]
+                    reading = amd_sample(device, device.address.startswith("0000:") and bus != "00" and amd_buses[bus] == 1)
+                for name, address in mappings[device.address].items():
+                    number = reading.get(name, UNAVAILABLE)
+                    values.set(address, number if math.isfinite(number) else UNAVAILABLE)
+            rows, previous = clients(nodes, previous) if nodes else ([], {})
+            snapshot(runtime / "clients.json", {"at": time.time(), "clients": rows}, 0o640, admin_group)
+            time.sleep(max(0, started + INTERVAL - time.monotonic()))
+    finally:
+        values.stop()
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,14 @@
+[Unit]
+Description=Start Cockpit GPU PCP archive
+Requires=cockpit-gpu.service
+After=cockpit-gpu.service pmcd.service pmlogger.service
+PartOf=cockpit-gpu.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=true
+ExecStart=/usr/libexec/cockpit-gpu/archive start
+ExecStop=/usr/libexec/cockpit-gpu/archive stop
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,30 @@
+#!/bin/sh
+set -eu
+
+control=/usr/share/cockpit-gpu/logger.control
+entry=/etc/pcp/pmlogger/control.d/cockpit-gpu
+check=/usr/lib/pcp/bin/pmlogger_check
+
+case "$1" in
+    start)
+        tries=0
+        until pminfo -f mmv.cockpit_gpu.device_count 2>/dev/null | grep -q 'value'; do
+            tries=$((tries + 1))
+            if [ "$tries" -ge 20 ]; then
+                printf '%s\n' 'The Cockpit GPU collector has not registered its PCP metrics.' >&2
+                exit 1
+            fi
+            sleep 1
+        done
+        ln -sfn "$control" "$entry"
+        exec "$check" -c "$control" -p -q
+        ;;
+    stop)
+        if [ "$(readlink "$entry" || :)" = "$control" ]; then
+            rm "$entry"
+        fi
+        if [ -f "$control" ]; then
+            exec "$check" -c "$control" -p -q -s
+        fi
+        ;;
+esac

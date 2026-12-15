@@ -1,0 +1,22 @@
+#!/bin/sh
+set -eu
+
+if [ "$1" = configure ]; then
+    install -d -o pcp -g pcp -m 0755 /var/log/pcp/pmlogger/cockpit-gpu
+    for unit in cockpit-gpu.service cockpit-gpu-archive.service; do
+        deb-systemd-helper unmask "$unit" >/dev/null
+        if deb-systemd-helper --quiet was-enabled "$unit"; then
+            deb-systemd-helper enable "$unit" >/dev/null
+        else
+            deb-systemd-helper update-state "$unit" >/dev/null
+        fi
+    done
+    if [ -d /run/systemd/system ]; then
+        systemctl daemon-reload
+        if [ -n "${2:-}" ]; then
+            deb-systemd-invoke restart cockpit-gpu.service cockpit-gpu-archive.service
+        else
+            deb-systemd-invoke start cockpit-gpu.service cockpit-gpu-archive.service
+        fi
+    fi
+fi

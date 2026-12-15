@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+
+if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
+    deb-systemd-invoke stop cockpit-gpu-archive.service cockpit-gpu.service
+    # A PCP timer may have recovered the logger after the archive unit stopped.
+    /usr/libexec/cockpit-gpu/archive stop
+fi
