@@ -73,7 +73,7 @@ def check_archive(scratch):
         for metric in metrics:
             for gpu, address in enumerate(addresses):
                 log.pmiPutValue(metric, address, str(index + 10 * (gpu + 1)))
-        log.pmiWrite(stamp)
+        log.pmiWrite(stamp, 0)
     log.pmiEnd()
 
     with subprocess.Popen(["timeout", "10", "cockpit-bridge"], stdin=subprocess.PIPE,
