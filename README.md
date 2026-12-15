@@ -48,6 +48,11 @@ Share bugs and feature requests in [GitHub Issues](https://github.com/utsavtulsy
 
 ## Development and releases
 
+To publish a preview, run **Preview release** from the repository’s Actions tab on
+`main`. The workflow uses the version in `packaging/control`, tests the package
+upgrade on an Ubuntu 26.04 runner, and publishes both Debian packages, the overlay
+source archive, and SHA-256 checksums as a GitHub prerelease.
+
 Run the hardware and PCP smoke tests on the target machine with `python3 tests/smoke.py`. Run `node tests/history.cjs` to check per-device history and time-range handling. Build the release artifact with `./packaging/build-deb`. The package includes AppStream add-on metadata for repositories that publish an application catalog. [Cockpit application packaging](https://cockpit-project.org/blog/making-a-cockpit-application.html)
 
 Before distributing a binary, run `sudo tests/package-lifecycle OLD.deb NEW.deb`

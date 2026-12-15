@@ -1,0 +1,86 @@
+name: Preview release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: preview-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    outputs:
+      tag: ${{ steps.packages.outputs.tag }}
+    steps:
+      - name: Fetch release and upgrade baseline sources
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASELINE: 3593b4e48fa9100436256d2e02fdafc7fd08c2aeece4c9c6d2d4fedc3eb6c56e
+        run: |
+          mkdir baseline
+          gh api "repos/$GITHUB_REPOSITORY/tarball/$BASELINE" | tar -xz -C baseline --strip-components=1
+          gh api "repos/$GITHUB_REPOSITORY/tarball/$GITHUB_SHA" | tar -xz --strip-components=1
+
+      - name: Install build and test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gettext cockpit-bridge python3-pcp pciutils
+
+      - name: Build packages and run source tests
+        id: packages
+        run: |
+          version=$(sed -n 's/^Version: //p' packaging/control)
+          if [[ ! "$version" =~ ^([0-9]+\.[0-9]+\.[0-9]+)~(preview[0-9]+)-[0-9]+$ ]]; then
+            echo "Expected a preview version in packaging/control, got $version" >&2
+            exit 1
+          fi
+          echo "tag=v${BASH_REMATCH[1]}-${BASH_REMATCH[2]}" >> "$GITHUB_OUTPUT"
+
+          node tests/history.cjs
+          /usr/bin/python3 tests/smoke.py
+          ./packaging/build-deb
+          ./integration/build-overlay
+          ./integration/package-overlay
+          (cd dist && sha256sum -- *.deb cockpit-gpu-metrics360-source.tar.gz > SHA256SUMS)
+
+      - name: Verify install, upgrade, restart, removal, and archive retention
+        run: |
+          ./baseline/packaging/build-deb baseline/dist
+          sudo ./tests/package-lifecycle baseline/dist/cockpit-gpu_*.deb dist/cockpit-gpu_*.deb
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: preview-packages
+          path: |
+            dist/*.deb
+            dist/cockpit-gpu-metrics360-source.tar.gz
+            dist/SHA256SUMS
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: preview-packages
+
+      - name: Publish GitHub prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
+        run: |
+          sha256sum --check SHA256SUMS
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --prerelease --title "Cockpit GPU Metrics ${TAG#v}" \
+            --notes 'The standalone package targets Ubuntu 26.04 on amd64. The experimental Cockpit Metrics companion package requires Cockpit 360 or later and stays disabled until enabled with `sudo cockpit-gpu-metrics360 enable`. The overlay source and SHA-256 checksums are included.' \
+            ./*.deb ./cockpit-gpu-metrics360-source.tar.gz ./SHA256SUMS
