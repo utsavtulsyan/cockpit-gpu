@@ -10,7 +10,7 @@ On an amd64 Ubuntu system with `dpkg-deb`:
 
 ```sh
 ./packaging/build-deb
-sudo apt install ./dist/cockpit-gpu_0.1.0~preview1-1_amd64.deb
+sudo apt install ./dist/cockpit-gpu_0.1.0~preview2-1_amd64.deb
 ```
 
 Sign out of Cockpit and sign in again, then select **System → GPU Metrics**. The app records every 10 seconds, starting at installation. Use the history selector to choose a range between 5 minutes and 24 hours. Click a chart or use the history slider to inspect an individual reading.

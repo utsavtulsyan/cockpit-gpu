@@ -1,5 +1,5 @@
 Package: cockpit-gpu
-Version: 0.1.0~preview1-1
+Version: 0.1.0~preview2-1
 Architecture: amd64
 Section: admin
 Priority: optional

@@ -251,6 +251,9 @@ def publish(devices):
     values.add_metric(mmv.mmv_metric("device_count", 0, cmmv.MMV_TYPE_U32, cmmv.MMV_SEM_INSTANT,
                                      pmapi.pmUnits(), shorttext="Detected GPUs"))
     values.start()
+    if not values.started():
+        directory = Path(pmapi.pmContext.pmGetConfig("PCP_TMP_DIR")) / "mmv"
+        raise RuntimeError(f"Could not create the GPU MMV file in {directory}")
     count = values.lookup_mapping("device_count", None)
     mappings = {
         device.address: {name: values.lookup_mapping(name, device.address) for name in METRICS}

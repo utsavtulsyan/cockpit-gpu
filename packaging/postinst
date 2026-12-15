@@ -13,10 +13,8 @@ if [ "$1" = configure ]; then
     done
     if [ -d /run/systemd/system ]; then
         systemctl daemon-reload
-        if [ -n "${2:-}" ]; then
-            deb-systemd-invoke restart cockpit-gpu.service cockpit-gpu-archive.service
-        else
-            deb-systemd-invoke start cockpit-gpu.service cockpit-gpu-archive.service
+        if ! deb-systemd-invoke restart cockpit-gpu.service cockpit-gpu-archive.service; then
+            printf '%s\n' 'GPU services did not start. See journalctl -u cockpit-gpu -u cockpit-gpu-archive.' >&2
         fi
     fi
 fi
