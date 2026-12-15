@@ -10,7 +10,7 @@ On an amd64 Ubuntu system with `dpkg-deb`:
 
 ```sh
 ./packaging/build-deb
-sudo apt install ./dist/cockpit-gpu_0.1.0~preview2-1_amd64.deb
+sudo apt install ./dist/cockpit-gpu_0.1.0~preview3-1_amd64.deb
 ```
 
 Sign out of Cockpit and sign in again, then select **System → GPU Metrics**. The app records every 10 seconds, starting at installation. Use the history selector to choose a range between 5 minutes and 24 hours. Click a chart or use the history slider to inspect an individual reading.
@@ -21,7 +21,9 @@ The collector reads i915 engine counters through the kernel PMU. Radeon boards u
 
 Device metrics are published in PCP as `mmv.cockpit_gpu.*`, with the PCI address as the instance. The package adds a dedicated PCP archive under `/var/log/pcp/pmlogger/cockpit-gpu`. PCP applies the host’s normal archive rotation and retention policy. The existing CPU and system history keeps its own logger.
 
-The process list uses DRM file descriptors and `fdinfo`. An open device indicates a client. Per-process activity appears when the driver exposes engine time and an increase can be measured across samples. Ubuntu users in the `adm` group can see host-wide process names, users, and PIDs. The metrics, chart history, and device names are readable independently of the process list. Process information is kept in a current snapshot under `/run`.
+The page labels devices by driver family, with the PCI address added when several GPUs share a family. The full name from the PCI ID database is visible on hover when available.
+
+The process list uses DRM file descriptors and `fdinfo`. It uses systemd's PID lookup to link system services and the signed-in user's services to Cockpit's service details. An open device indicates a client. Per-process activity appears when the driver exposes engine time and an increase can be measured across samples. Ubuntu users in the `adm` group can see host-wide process names, users, and PIDs. The metrics, chart history, and device names are readable independently of the process list. Process information is kept in a current snapshot under `/run`.
 
 ## Verify and remove
 

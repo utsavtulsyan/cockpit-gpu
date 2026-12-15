@@ -33,7 +33,7 @@ const context = vm.createContext({
     clearInterval, document: {hidden: true, documentElement: new Element(),
         querySelector: get, createElement: () => new Element(), addEventListener() {}},
     window: {addEventListener() {}}, MutationObserver: Observer, ResizeObserver: Observer,
-    cockpit: {hidden: true, addEventListener() {}, channel(options) {
+    cockpit: {hidden: true, user: async () => ({id: 1000}), addEventListener() {}, channel(options) {
         const channel = new Element();
         channel.options = options;
         channel.close = () => {};

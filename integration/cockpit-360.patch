@@ -212,17 +212,17 @@
  
  .metrics {
    --cpu-color: var(--pf-t--global--border--color--nonstatus--purple--default);
-@@ -319,6 +319,9 @@
+@@ -318,6 +318,9 @@
+ 
    --network-color: var(--pf-t--global--icon--color--severity--undefined--default);
    --network-color-extreme: var(--pf-t--global--icon--color--disabled);
- 
++
 +  --gpu-color: var(--pf-t--global--color--brand--default);
 +  --gpu-color-extreme: var(--pf-t--global--color--brand--clicked);
-+
+ 
    --column-size: 10vw;
    --half-column-size: 8vw;
-   --data-min-height: 5px;
-@@ -805,4 +808,28 @@
+@@ -805,4 +808,32 @@
        display: none;
      }
    }
@@ -233,6 +233,10 @@
 +  display: grid;
 +  gap: var(--pf-t--global--spacer--md);
  }
++
++.current-gpu-services {
++  margin-block-start: var(--pf-t--global--spacer--sm);
++}
 +
 +.metrics.metrics-with-gpu {
 +  --graph-column-size: 68%;
@@ -253,7 +257,7 @@
 +}
 --- /dev/null
 +++ b/pkg/metrics/gpu.jsx
-@@ -0,0 +1,173 @@
+@@ -0,0 +1,229 @@
 +/*
 + * SPDX-License-Identifier: LGPL-2.1-or-later
 + */
@@ -366,8 +370,61 @@
 +    });
 +}
 +
++function GpuServices({ snapshot, address, loginUid }) {
++    if (!snapshot || Date.now() - snapshot.at * 1000 > 30000)
++        return null;
++
++    const services = new Map();
++    for (const client of snapshot.clients) {
++        const service = client.service;
++        if (client.gpu === address && service)
++            services.set(JSON.stringify([service.owner, service.unit]), service);
++    }
++    if (!services.size)
++        return null;
++
++    return (
++        <ul className="current-gpu-services">
++            {[...services].map(([key, { unit, owner }]) => {
++                const name = unit.replace(/\.service$/, '');
++                const url = '/system/services#/' + encodeURIComponent(unit) + (owner === null ? '' : '?owner=user');
++                const canLink = owner === null || owner === loginUid;
++                return (
++                    <li key={key}>
++                        {canLink ? <Button component="a" variant="link" isInline href={url} title={unit}
++                                           onClick={event => {
++                                               if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
++                                                   event.preventDefault();
++                                                   cockpit.jump(url);
++                                               }
++                                           }}>{name}</Button> : name}
++                    </li>
++                );
++            })}
++        </ul>
++    );
++}
++
 +export function CurrentGpu({ devices }) {
 +    const [values, setValues] = useState(new Map());
++    const [snapshot, setSnapshot] = useState(null);
++    const [loginUid, setLoginUid] = useState(null);
++
++    useEffect(() => {
++        if (!devices.length)
++            return;
++        let mounted = true;
++        cockpit.user().then(user => {
++            if (mounted)
++                setLoginUid(user.id);
++        }).catch(() => {});
++        const file = cockpit.file('/run/cockpit-gpu/clients.json', { syntax: JSON });
++        file.watch(content => setSnapshot(content ?? null));
++        return () => {
++            mounted = false;
++            file.close();
++        };
++    }, [devices]);
 +
 +    useEffect(() => {
 +        if (!devices.length)
@@ -408,7 +465,9 @@
 +                    const hasVram = known(readings[5]) && known(readings[6]);
 +                    return (
 +                        <div key={device.address} data-gpu={device.address}>
-+                            <strong>{device.name}</strong>
++                            <strong title={cockpit.format(_('$0 ($1)'), device.name, device.address)}>
++                                {device.column}
++                            </strong>
 +                            {usage === null
 +                                ? <div>{_('Utilization unavailable')}</div>
 +                                : <Progress
@@ -420,6 +479,7 @@
 +                            {hasVram && <div>{cockpit.format(_('$0 / $1 VRAM'),
 +                                                             cockpit.format_bytes(readings[5]),
 +                                                             cockpit.format_bytes(readings[6]))}</div>}
++                            <GpuServices snapshot={snapshot} address={device.address} loginUid={loginUid} />
 +                        </div>
 +                    );
 +                })}

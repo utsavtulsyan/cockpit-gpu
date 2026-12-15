@@ -181,6 +181,42 @@ def amd_sample(device, use_radeontop):
     }
 
 
+# Use libsystemd to resolve cgroup membership, including escaped unit names.
+SYSTEMD = ctypes.CDLL("libsystemd.so.0")
+LIBC = ctypes.CDLL(None)
+LIBC.free.argtypes = [ctypes.c_void_p]
+LIBC.free.restype = None
+for systemd_lookup in (SYSTEMD.sd_pid_get_unit, SYSTEMD.sd_pid_get_user_unit):
+    systemd_lookup.argtypes = [ctypes.c_int, ctypes.POINTER(ctypes.c_char_p)]
+    systemd_lookup.restype = ctypes.c_int
+SYSTEMD.sd_pid_get_owner_uid.argtypes = [ctypes.c_int, ctypes.POINTER(ctypes.c_uint)]
+SYSTEMD.sd_pid_get_owner_uid.restype = ctypes.c_int
+
+
+def read_unit(lookup, pid):
+    result = ctypes.c_char_p()
+    if lookup(pid, ctypes.byref(result)) < 0 or not result:
+        return None
+    try:
+        return result.value.decode("utf-8", errors="replace")
+    finally:
+        LIBC.free(result)
+
+
+def process_service(pid):
+    unit = read_unit(SYSTEMD.sd_pid_get_user_unit, pid)
+    if unit:
+        owner = ctypes.c_uint()
+        if unit.endswith(".service") and SYSTEMD.sd_pid_get_owner_uid(pid, ctypes.byref(owner)) >= 0:
+            return {"unit": unit, "owner": owner.value}
+        return None
+
+    unit = read_unit(SYSTEMD.sd_pid_get_unit, pid)
+    if unit and unit.endswith(".service") and not re.fullmatch(r"user@\d+\.service", unit):
+        return {"unit": unit, "owner": None}
+    return None
+
+
 def clients(nodes, previous, proc=Path("/proc")):
     current = {}
     rows = []
@@ -214,14 +250,16 @@ def clients(nodes, previous, proc=Path("/proc")):
             user = pwd.getpwuid(uid).pw_name
         except KeyError:
             user = str(uid)
+        pid = int(process.name)
+        service = process_service(pid)
         for gpu, engines in usage.items():
             key = (process.name, start, gpu)
             old = previous.get(key, {})
             deltas = [value - old[engine] for engine, value in engines.items()
                       if engine in old and value >= old[engine]]
             active = any(deltas) if deltas else None
-            rows.append({"gpu": gpu, "pid": int(process.name), "user": user,
-                         "name": name, "active": active})
+            rows.append({"gpu": gpu, "pid": pid, "user": user,
+                         "name": name, "active": active, "service": service})
             current[key] = engines
     return sorted(rows, key=lambda row: (row["active"] is not True, row["pid"])), current
 

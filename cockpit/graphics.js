@@ -23,6 +23,8 @@ const deviceTemplate = document.querySelector("#device-template");
 const deviceList = document.querySelector("#devices");
 const devices = new Map();
 let inventory = {};
+let loginUid = null;
+cockpit.user().then(user => { loginUid = user.id; }).catch(() => {});
 const timestampFormat = new Intl.DateTimeFormat(undefined, {dateStyle: "medium", timeStyle: "medium"});
 let history = [];
 let inspectedTime = null;
@@ -39,6 +41,37 @@ function statusText() {
 
 function known(value) {
     return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+
+function gpuLabel(address) {
+    const driver = inventory[address]?.driver;
+    if (!driver) return "GPU " + address;
+    const label = driver === "i915" ? "Intel GPU" : "AMD GPU";
+    const count = Object.values(inventory).filter(device => device.driver === driver).length;
+    return count > 1 ? label + " (" + address + ")" : label;
+}
+
+function serviceCell(cell, service) {
+    if (!service) {
+        cell.textContent = "—";
+        return;
+    }
+    const label = service.unit.replace(/\.service$/, "");
+    if (service.owner !== null && service.owner !== loginUid) {
+        cell.textContent = label;
+        return;
+    }
+    const link = document.createElement("a");
+    const route = "/system/services#/" + encodeURIComponent(service.unit) +
+        (service.owner === null ? "" : "?owner=user");
+    link.href = route;
+    link.textContent = label;
+    link.title = service.unit;
+    link.addEventListener("click", event => {
+        event.preventDefault();
+        cockpit.jump(route);
+    });
+    cell.append(link);
 }
 
 function ensureDevice(address) {
@@ -67,7 +100,8 @@ function ensureDevice(address) {
         devices.set(address, device);
         deviceList.append(card);
     }
-    device.label.textContent = info?.name ?? "GPU " + address;
+    device.label.textContent = gpuLabel(address);
+    device.label.title = info?.name ?? address;
     device.canvas.setAttribute("aria-label", "GPU utilization history for " + device.label.textContent);
     const indices = info?.driver === "i915" ? [0, 1, 2, 3] :
         info?.driver === "amdgpu" ? [4, 5, 7] : [0, 1, 2, 3, 4, 5, 7];
@@ -267,8 +301,9 @@ async function refreshClients() {
         for (const client of snapshot.clients) {
             const row = clientTable.insertRow();
             const activity = client.active === null ? "Device open" : client.active ? "Active" : "Idle during sample";
-            const gpu = inventory[client.gpu]?.name ?? client.gpu;
-            for (const value of [gpu, client.name, client.user, client.pid, activity]) row.insertCell().textContent = value;
+            for (const value of [gpuLabel(client.gpu), client.name, client.user, client.pid, activity])
+                row.insertCell().textContent = value;
+            serviceCell(row.insertCell(), client.service);
         }
         clientStatus.textContent = snapshot.clients.length
             ? "Device open indicates a GPU client whose engine activity is unavailable."

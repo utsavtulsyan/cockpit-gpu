@@ -1,3 +1,9 @@
+cockpit-gpu (0.1.0~preview3-1) unstable; urgency=medium
+
+  * Use compact GPU names and link GPU clients to their systemd services.
+
+ -- cockpit-gpu contributors <cockpit-gpu@users.noreply.github.com>  Tue, 15 Dec 2026 14:30:00 +0000
+
 cockpit-gpu (0.1.0~preview2-1) unstable; urgency=medium
 
   * Grant the collector access to PCP's group-writable MMV directory.
