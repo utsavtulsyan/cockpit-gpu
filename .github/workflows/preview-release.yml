@@ -56,8 +56,9 @@ jobs:
           (
             cd dist
             for package in *.deb *.rpm; do
-              if [[ "$package" == *~* ]]; then
-                mv -- "$package" "${package//~/.}"
+              asset_name=${package//\~/.}
+              if [[ "$asset_name" != "$package" ]]; then
+                mv -- "$package" "$asset_name"
               fi
             done
             sha256sum -- *.deb *.rpm cockpit-gpu-metrics360-source.tar.gz > SHA256SUMS
