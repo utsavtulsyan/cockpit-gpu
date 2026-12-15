@@ -51,7 +51,14 @@ jobs:
           ./packaging/build-deb
           ./integration/build-overlay
           ./integration/package-overlay
-          (cd dist && sha256sum -- *.deb cockpit-gpu-metrics360-source.tar.gz > SHA256SUMS)
+          # GitHub normalizes tildes in uploaded asset names.
+          (
+            cd dist
+            for package in *.deb; do
+              mv -- "$package" "${package//~/.}"
+            done
+            sha256sum -- *.deb cockpit-gpu-metrics360-source.tar.gz > SHA256SUMS
+          )
 
       - name: Verify install, upgrade, restart, removal, and archive retention
         run: |
